@@ -54,7 +54,7 @@
 <body class="bg-stone-100 dark:bg-stone-950 text-stone-900 dark:text-stone-100 min-h-screen transition-colors duration-200 selection:bg-amber-500/30">
 
   <!-- 토스트 알림 컨테이너 -->
-  <div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 flex flex-col gap-2 w-[90%] max-w-sm pointer-events-none"></div>
+  <div id="toast-container" class="fixed top-16 left-1/2 -translate-x-1/2 z-50 flex flex-col gap-2 w-[92%] max-w-sm pointer-events-none"></div>
 
   <!-- Firebase 가이드 모달 -->
   <div id="modal-guide" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
@@ -69,6 +69,24 @@
         <li><strong>프로젝트 설정 → 내 앱(웹)</strong>에서 발급된 <code class="px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-800 text-xs">firebaseConfig</code> 값을 코드 상단에 붙여넣습니다.</li>
         <li>권한 오류가 뜨면 <strong>로컬 2인 / AI 대전</strong>은 바로 가능하며, 온라인은 규칙 게시 후 새로고침하세요.</li>
       </ol>
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-stone-500 dark:text-stone-400">복사용 Firestore 보안 규칙</span>
+          <button id="btn-copy-rules" type="button" class="px-2.5 py-1 rounded-lg bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-xs font-bold">규칙 복사</button>
+        </div>
+        <pre id="firestore-rules-code" class="p-3 rounded-2xl bg-stone-950 text-stone-100 text-[11px] overflow-x-auto leading-relaxed">rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /rooms/{roomId} {
+      allow read, create, update: if true;
+
+      match /messages/{msgId} {
+        allow read, create: if true;
+      }
+    }
+  }
+}</pre>
+      </div>
       <div class="pt-2 flex justify-end">
         <button id="btn-close-guide-2" class="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm">확인</button>
       </div>
@@ -88,6 +106,15 @@
         </span>
       </div>
       <div class="flex items-center gap-2">
+        <span id="auth-user-badge" class="hidden sm:inline-flex items-center px-2.5 py-1 rounded-xl bg-stone-100 dark:bg-stone-800 text-[11px] font-semibold text-stone-600 dark:text-stone-300">
+          비로그인
+        </span>
+        <button id="btn-google-login" type="button" class="px-2.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold transition">
+          Google 로그인
+        </button>
+        <button id="btn-google-logout" type="button" class="hidden px-2.5 py-1.5 rounded-xl bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-xs font-semibold transition">
+          로그아웃
+        </button>
         <button id="btn-open-guide" class="px-2.5 py-1.5 rounded-xl bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-xs font-semibold transition">
           연동 안내
         </button>
@@ -338,53 +365,44 @@
       getFirestore, collection, doc, setDoc, updateDoc, addDoc,
       onSnapshot, query, orderBy, limit, runTransaction
     } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+    import {
+      getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged
+    } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 
     // ==================== Firebase 설정 영역 ====================
     const firebaseConfig = {
-       apiKey: "AIzaSyDaA0PQtl4F4RPSrN_nb55cwnXi-mZYiEA",
+      apiKey: "AIzaSyDaA0PQtl4F4RPSrN_nb55cwnXi-mZYiEA",
       authDomain: "rule-b2d99.firebaseapp.com",
       projectId: "rule-b2d99",
       storageBucket: "rule-b2d99.firebasestorage.app",
       messagingSenderId: "306539027142",
-      appId: "1:306539027142:web:aca83565cd998dac0e15c7"
+      appId: "1:306539027142:web:aca83565cd998dac0e15c7",
+      measurementId: "G-SCLDM8558M"
     };
-    const isFirebaseConfigured = firebaseConfig.apiKey && !firebaseConfig.apiKey.includes("YOUR_API_KEY");
+
+    const isFirebaseConfigured = Boolean(firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.appId);
     let db = null;
+    let auth = null;
+    let currentUser = null;
     let firestorePermissionBlocked = false;
 
-    if (isFirebaseConfigured) {
-      try {
-        const app = initializeApp(firebaseConfig);
-        db = getFirestore(app);
-      } catch (err) {
-        console.error('Firebase init error:', err);
-      }
-    }
-
-    // ==================== 상수 & 전역 상태 ====================
     const BOARD_SIZE = 15;
-    const TURN_TIME_SEC = 30;
-    const COORD_COLS = 'ABCDEFGHIJKLMNO';
-    const DIRS = [[1, 0], [0, 1], [1, 1], [1, -1]];
+    const TURN_SECONDS = 30;
+    const COORD_COLS = 'ABCDEFGHJKLMNO';
 
-    const myUid = localStorage.getItem('gomoku_uid') || (() => {
-      const id = 'u_' + Math.random().toString(36).slice(2, 10);
-      localStorage.setItem('gomoku_uid', id);
-      return id;
-    })();
-    let myNickname = localStorage.getItem('gomoku_nick') || `플레이어_${Math.floor(Math.random() * 900 + 100)}`;
-
-    let isLocalMode = !db;
+    let soundEnabled = true;
+    let isLocalMode = false;
     let isAiMode = false;
     let aiColor = 'white';
+    let myUid = 'local_' + Math.random().toString(36).slice(2, 10);
+    let myNickname = localStorage.getItem('gomoku_nick') || ('플레이어_' + Math.floor(100 + Math.random() * 900));
     let currentRoomId = null;
     let currentRoomData = null;
-    let myRole = 'spectator';
-    let pendingMove = null;
-    let hoverCell = null;
-    let reviewStep = null;
+    let myRole = 'spectator'; // 'black' | 'white' | 'spectator'
+    let pendingMove = null; // { x, y }
+    let hoverCell = null; // { x, y }
+    let reviewStep = null; // null이면 최신, 숫자면 복기 단계
     let lastShownReactionId = null;
-    let soundEnabled = true;
 
     let unsubRooms = null;
     let unsubCurrentRoom = null;
@@ -393,156 +411,277 @@
 
     const canvas = document.getElementById('gomoku-canvas');
     const ctx = canvas.getContext('2d');
-    let boardPadding = 24;
-    let cellSize = 30;
 
-    // ==================== 유틸리티 ====================
+    // ---------------- 사운드 (Web Audio API) ----------------
+    let audioCtx = null;
+    function playStoneSound(isWin = false) {
+      if (!soundEnabled) return;
+      try {
+        if (!audioCtx) {
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = isWin ? 'triangle' : 'sine';
+        osc.frequency.setValueAtTime(isWin ? 523.25 : 210, now);
+        if (isWin) {
+          osc.frequency.exponentialRampToValueAtTime(783.99, now + 0.28);
+        } else {
+          osc.frequency.exponentialRampToValueAtTime(85, now + 0.08);
+        }
+        gain.gain.setValueAtTime(isWin ? 0.16 : 0.25, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + (isWin ? 0.45 : 0.1));
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + (isWin ? 0.46 : 0.12));
+      } catch (_) {}
+    }
+
+    // ---------------- 토스트 & XSS 이스케이프 ----------------
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
     function showToast(msg, type = 'info') {
       const container = document.getElementById('toast-container');
       const el = document.createElement('div');
-      const color = type === 'error'
-        ? 'bg-rose-600 text-white'
-        : type === 'success'
-          ? 'bg-emerald-600 text-white'
-          : 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900';
-      el.className = `toast-in px-4 py-2.5 rounded-2xl shadow-lg text-xs font-bold text-center ${color}`;
+      const colorMap = {
+        info: 'bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900',
+        error: 'bg-rose-600 text-white',
+        success: 'bg-emerald-600 text-white'
+      };
+      el.className = `toast-in px-4 py-2.5 rounded-2xl shadow-xl text-xs font-bold text-center ${colorMap[type] || colorMap.info}`;
       el.textContent = msg;
       container.appendChild(el);
-      setTimeout(() => el.remove(), 3200);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transition = 'opacity 0.25s';
+        setTimeout(() => el.remove(), 260);
+      }, 2600);
     }
 
-    function handleFirestoreError(err, fallbackMsg = 'Firestore 작업 중 오류가 발생했습니다.') {
-      const msg = err && err.message ? err.message : fallbackMsg;
-      if (msg.toLowerCase().includes('permission') || msg.toLowerCase().includes('insufficient')) {
+    function handleFirestoreError(err, fallbackMsg) {
+      const code = err?.code || '';
+      if (code === 'permission-denied') {
         firestorePermissionBlocked = true;
         document.getElementById('fallback-banner').classList.remove('hidden');
-        document.getElementById('mode-badge').textContent = '권한 확인 필요';
-        showToast('Firestore 보안 규칙 권한이 없습니다. 로컬/AI 대전은 바로 가능해요.', 'error');
+        showToast('Firestore 권한 오류: 규칙을 게시하거나 로컬/AI 대전을 이용해 주세요.', 'error');
       } else {
-        showToast(msg, 'error');
+        showToast(err?.message || fallbackMsg, 'error');
       }
     }
 
-    function playStoneSound() {
-      if (!soundEnabled) return;
-      try {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (!AudioCtx) return;
-        const ac = new AudioCtx();
-        const osc = ac.createOscillator();
-        const gain = ac.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(620, ac.currentTime);
-        osc.frequency.exponentialRampToValueAtTime(140, ac.currentTime + 0.055);
-        gain.gain.setValueAtTime(0.32, ac.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.06);
-        osc.connect(gain);
-        gain.connect(ac.destination);
-        osc.start();
-        osc.stop(ac.currentTime + 0.065);
-      } catch (_) {}
+    // ---------------- 보드 유틸 & 렌주룰 ----------------
+    function createEmptyBoard() {
+      return Array.from({ length: BOARD_SIZE }, () => Array(BOARD_SIZE).fill(0));
+    }
+
+    function flattenBoard(board) {
+      return board.flat();
+    }
+
+    function unflattenBoard(flat) {
+      const board = createEmptyBoard();
+      if (!Array.isArray(flat)) return board;
+      for (let i = 0; i < BOARD_SIZE * BOARD_SIZE; i++) {
+        const y = Math.floor(i / BOARD_SIZE);
+        const x = i % BOARD_SIZE;
+        board[y][x] = flat[i] || 0;
+      }
+      return board;
     }
 
     function inBounds(x, y) {
       return x >= 0 && x < BOARD_SIZE && y >= 0 && y < BOARD_SIZE;
     }
 
-    function createEmptyBoard() {
-      return Array.from({ length: BOARD_SIZE }, () => Array(BOARD_SIZE).fill(0));
-    }
-
-    function flattenBoard(board) {
-      const flat = [];
-      for (let y = 0; y < BOARD_SIZE; y++) {
-        for (let x = 0; x < BOARD_SIZE; x++) flat.push(board[y][x]);
+    function countDirection(board, x, y, dx, dy, color) {
+      let count = 0;
+      let cx = x + dx;
+      let cy = y + dy;
+      while (inBounds(cx, cy) && board[cy][cx] === color) {
+        count++;
+        cx += dx;
+        cy += dy;
       }
-      return flat;
+      return count;
     }
 
-    function unflattenBoard(flat) {
-      if (!Array.isArray(flat) || flat.length !== BOARD_SIZE * BOARD_SIZE) return createEmptyBoard();
-      const b = createEmptyBoard();
-      for (let y = 0; y < BOARD_SIZE; y++) {
-        for (let x = 0; x < BOARD_SIZE; x++) b[y][x] = flat[y * BOARD_SIZE + x];
-      }
-      return b;
-    }
-
-    function roomDocRef(roomId) {
-      return doc(db, 'rooms', roomId);
-    }
-
-    // ==================== 오목 판정 & 렌주룰 금수 엔진 ====================
-    function countLine(board, x, y, dx, dy, color) {
-      const stones = [[x, y]];
-      let nx = x + dx, ny = y + dy;
-      while (inBounds(nx, ny) && board[ny][nx] === color) {
-        stones.push([nx, ny]);
-        nx += dx; ny += dy;
-      }
-      nx = x - dx; ny = y - dy;
-      while (inBounds(nx, ny) && board[ny][nx] === color) {
-        stones.unshift([nx, ny]);
-        nx -= dx; ny -= dy;
-      }
-      return stones;
-    }
-
-    function checkWin(board, x, y, color, rule) {
-      for (const [dx, dy] of DIRS) {
-        const stones = countLine(board, x, y, dx, dy, color);
+    function checkWin(board, x, y, color, rule = 'free') {
+      const dirs = [
+        [1, 0],
+        [0, 1],
+        [1, 1],
+        [1, -1]
+      ];
+      for (const [dx, dy] of dirs) {
+        const total = 1 + countDirection(board, x, y, dx, dy, color) + countDirection(board, x, y, -dx, -dy, color);
         if (rule === 'renju' && color === 1) {
-          if (stones.length === 5) return stones;
-        } else {
-          if (stones.length >= 5) return stones.slice(0, 5);
+          if (total === 5) {
+            const line = [[x, y]];
+            for (const s of [1, -1]) {
+              let cx = x + dx * s;
+              let cy = y + dy * s;
+              while (inBounds(cx, cy) && board[cy][cx] === color) {
+                line.push([cx, cy]);
+                cx += dx * s;
+                cy += dy * s;
+              }
+            }
+            return { won: true, line };
+          }
+        } else if (total >= 5) {
+          const line = [[x, y]];
+          for (const s of [1, -1]) {
+            let cx = x + dx * s;
+            let cy = y + dy * s;
+            while (inBounds(cx, cy) && board[cy][cx] === color) {
+              line.push([cx, cy]);
+              cx += dx * s;
+              cy += dy * s;
+            }
+          }
+          return { won: true, line };
         }
       }
-      return null;
+      return { won: false, line: [] };
+    }
+
+    function isOpenThreeInDir(board, x, y, dx, dy, color) {
+      // 임시 착수 가정 후 열린 3 패턴 검사
+      const line = [];
+      for (let k = -4; k <= 4; k++) {
+        const nx = x + dx * k;
+        const ny = y + dy * k;
+        if (!inBounds(nx, ny)) line.push(-1);
+        else line.push(board[ny][nx]);
+      }
+      const pattern = line.map(v => (v === color ? 'X' : v === 0 ? '.' : 'O')).join('');
+      return pattern.includes('.XXX.') || pattern.includes('.X.XX.') || pattern.includes('.XX.X.');
+    }
+
+    function isFourInDir(board, x, y, dx, dy, color) {
+      const total = 1 + countDirection(board, x, y, dx, dy, color) + countDirection(board, x, y, -dx, -dy, color);
+      if (total === 4) {
+        const fdx = x + dx * (countDirection(board, x, y, dx, dy, color) + 1);
+        const fdy = y + dy * (countDirection(board, x, y, dx, dy, color) + 1);
+        const bdx = x - dx * (countDirection(board, x, y, -dx, -dy, color) + 1);
+        const bdy = y - dy * (countDirection(board, x, y, -dx, -dy, color) + 1);
+        return (inBounds(fdx, fdy) && board[fdy][fdx] === 0) || (inBounds(bdx, bdy) && board[bdy][bdx] === 0);
+      }
+      return false;
     }
 
     function getForbiddenReason(board, x, y) {
-      if (board[y][x] !== 0) return null;
+      if (!inBounds(x, y) || board[y][x] !== 0) return null;
+      const winCheck = checkWin(board, x, y, 1, 'renju');
+      if (winCheck.won) return null; // 5목은 금수 면제
+
+      const dirs = [[1, 0], [0, 1], [1, 1], [1, -1]];
       board[y][x] = 1;
-
-      let exactFive = false;
-      let overline = false;
-      let openThree = 0;
-      let fours = 0;
-
-      for (const [dx, dy] of DIRS) {
-        const stones = countLine(board, x, y, dx, dy, 1);
-        const len = stones.length;
-        if (len === 5) exactFive = true;
-        if (len >= 6) overline = true;
-
-        const [sx, sy] = stones[0];
-        const [ex, ey] = stones[len - 1];
-        const openStart = inBounds(sx - dx, sy - dy) && board[sy - dy][sx - dx] === 0;
-        const openEnd = inBounds(ex + dx, ey + dy) && board[ey + dy][ex + dx] === 0;
-
-        if (len === 4 && (openStart || openEnd)) fours++;
-        if (len === 3 && openStart && openEnd) openThree++;
+      try {
+        // 장목 (6목 이상)
+        for (const [dx, dy] of dirs) {
+          const total = 1 + countDirection(board, x, y, dx, dy, 1) + countDirection(board, x, y, -dx, -dy, 1);
+          if (total >= 6) return '장목 금수 (6목 이상)';
+        }
+        // 쌍삼 / 쌍사
+        let openThrees = 0;
+        let fours = 0;
+        for (const [dx, dy] of dirs) {
+          if (isOpenThreeInDir(board, x, y, dx, dy, 1)) openThrees++;
+          if (isFourInDir(board, x, y, dx, dy, 1)) fours++;
+        }
+        if (openThrees >= 2) return '3-3 금수';
+        if (fours >= 2) return '4-4 금수';
+        return null;
+      } finally {
+        board[y][x] = 0;
       }
-
-      board[y][x] = 0;
-      if (exactFive) return null;
-      if (overline) return '장목(6목 이상) 금수입니다.';
-      if (fours >= 2) return '4-4 금수입니다.';
-      if (openThree >= 2) return '3-3 금수입니다.';
-      return null;
     }
 
-    // ==================== 캔버스 리사이즈 & 렌더링 ====================
+    // ---------------- AI 착수 선택 ----------------
+    function pickAiMove(board, aiStone, rule) {
+      const oppStone = aiStone === 1 ? 2 : 1;
+      const candidates = [];
+
+      // 기존 돌 주변 2칸 이내 후보 수집
+      let hasStone = false;
+      for (let y = 0; y < BOARD_SIZE; y++) {
+        for (let x = 0; x < BOARD_SIZE; x++) {
+          if (board[y][x] !== 0) {
+            hasStone = true;
+            for (let dy = -2; dy <= 2; dy++) {
+              for (let dx = -2; dx <= 2; dx++) {
+                const nx = x + dx;
+                const ny = y + dy;
+                if (inBounds(nx, ny) && board[ny][nx] === 0) {
+                  candidates.push(`${nx},${ny}`);
+                }
+              }
+            }
+          }
+        }
+      }
+      if (!hasStone) return { x: 7, y: 7 };
+
+      const unique = [...new Set(candidates)].map(s => {
+        const [x, y] = s.split(',').map(Number);
+        return { x, y };
+      });
+
+      let best = unique[0] || { x: 7, y: 7 };
+      let bestScore = -Infinity;
+
+      for (const { x, y } of unique) {
+        if (rule === 'renju' && aiStone === 1 && getForbiddenReason(board, x, y)) continue;
+
+        board[y][x] = aiStone;
+        const aiWin = checkWin(board, x, y, aiStone, rule).won;
+        board[y][x] = 0;
+        if (aiWin) return { x, y };
+
+        board[y][x] = oppStone;
+        const oppWin = checkWin(board, x, y, oppStone, rule).won;
+        board[y][x] = 0;
+
+        let score = 0;
+        if (oppWin) score += 90000;
+
+        const dirs = [[1, 0], [0, 1], [1, 1], [1, -1]];
+        for (const [dx, dy] of dirs) {
+          const myLine = 1 + countDirection(board, x, y, dx, dy, aiStone) + countDirection(board, x, y, -dx, -dy, aiStone);
+          const opLine = 1 + countDirection(board, x, y, dx, dy, oppStone) + countDirection(board, x, y, -dx, -dy, oppStone);
+          score += Math.pow(myLine, 3) * 12;
+          score += Math.pow(opLine, 3) * 10;
+        }
+        const distCenter = Math.abs(x - 7) + Math.abs(y - 7);
+        score += (14 - distCenter) * 2 + Math.random() * 6;
+
+        if (score > bestScore) {
+          bestScore = score;
+          best = { x, y };
+        }
+      }
+      return best;
+    }
+
+    // ---------------- 캔버스 렌더링 ----------------
     function resizeCanvas() {
       const rect = canvas.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
+      if (!rect.width) return;
       const dpr = window.devicePixelRatio || 1;
       canvas.width = Math.round(rect.width * dpr);
       canvas.height = Math.round(rect.height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-      boardPadding = Math.max(20, rect.width * 0.055);
-      cellSize = (rect.width - boardPadding * 2) / (BOARD_SIZE - 1);
       drawBoard();
     }
 
@@ -553,69 +692,77 @@
 
       const showCoords = document.getElementById('toggle-coords').checked;
       const showNumbers = document.getElementById('toggle-numbers').checked;
+      const padding = showCoords ? size * 0.068 : size * 0.045;
+      const cellSize = (size - padding * 2) / (BOARD_SIZE - 1);
 
-      ctx.strokeStyle = 'rgba(60, 35, 10, 0.72)';
+      // 격자선
+      ctx.strokeStyle = 'rgba(55, 32, 10, 0.72)';
       ctx.lineWidth = 1;
       for (let i = 0; i < BOARD_SIZE; i++) {
-        const p = boardPadding + i * cellSize;
+        const p = padding + i * cellSize;
         ctx.beginPath();
-        ctx.moveTo(boardPadding, p);
-        ctx.lineTo(size - boardPadding, p);
+        ctx.moveTo(padding, p);
+        ctx.lineTo(size - padding, p);
         ctx.stroke();
 
         ctx.beginPath();
-        ctx.moveTo(p, boardPadding);
-        ctx.lineTo(p, size - boardPadding);
+        ctx.moveTo(p, padding);
+        ctx.lineTo(p, size - padding);
         ctx.stroke();
       }
 
+      // 좌표 (A~O / 1~15)
       if (showCoords) {
-        ctx.fillStyle = 'rgba(55, 32, 10, 0.85)';
-        ctx.font = `bold ${Math.max(8, Math.floor(cellSize * 0.3))}px sans-serif`;
+        ctx.fillStyle = 'rgba(55, 32, 10, 0.88)';
+        ctx.font = `bold ${Math.max(9, Math.floor(cellSize * 0.34))}px sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         for (let i = 0; i < BOARD_SIZE; i++) {
-          const p = boardPadding + i * cellSize;
-          ctx.fillText(COORD_COLS[i], p, boardPadding * 0.42);
-          ctx.fillText(String(BOARD_SIZE - i), boardPadding * 0.4, p);
+          const p = padding + i * cellSize;
+          ctx.fillText(COORD_COLS[i], p, padding * 0.42);
+          ctx.fillText(String(BOARD_SIZE - i), padding * 0.42, p);
         }
       }
 
-      const stars = [[3,3],[11,3],[7,7],[3,11],[11,11]];
-      ctx.fillStyle = 'rgba(50, 28, 8, 0.85)';
+      // 화점
+      const stars = [[3, 3], [11, 3], [7, 7], [3, 11], [11, 11]];
+      ctx.fillStyle = 'rgba(50, 28, 8, 0.88)';
       for (const [sx, sy] of stars) {
         ctx.beginPath();
-        ctx.arc(boardPadding + sx * cellSize, boardPadding + sy * cellSize, Math.max(2.5, cellSize * 0.11), 0, Math.PI * 2);
+        ctx.arc(padding + sx * cellSize, padding + sy * cellSize, Math.max(2.5, cellSize * 0.12), 0, Math.PI * 2);
         ctx.fill();
       }
 
       if (!currentRoomData) return;
-      const fullHistory = Array.isArray(currentRoomData.history) ? currentRoomData.history : [];
+
+      const history = Array.isArray(currentRoomData.history) ? currentRoomData.history : [];
       const isReviewing = reviewStep !== null && currentRoomData.status === 'finished';
-      let board = unflattenBoard(currentRoomData.board);
-      let lastMove = currentRoomData.lastMove;
-      const moveNumberMap = new Map();
+
+      let board = createEmptyBoard();
+      let lastMove = null;
+      const moveNumMap = new Map();
 
       if (isReviewing) {
-        board = createEmptyBoard();
-        for (let i = 0; i < reviewStep && i < fullHistory.length; i++) {
-          const m = fullHistory[i];
+        const limitStep = Math.min(reviewStep, history.length);
+        for (let i = 0; i < limitStep; i++) {
+          const m = history[i];
           board[m.y][m.x] = m.color === 'black' ? 1 : 2;
-          moveNumberMap.set(`${m.x},${m.y}`, i + 1);
+          moveNumMap.set(`${m.x},${m.y}`, i + 1);
+          lastMove = m;
         }
-        lastMove = reviewStep > 0 ? fullHistory[reviewStep - 1] : null;
       } else {
-        fullHistory.forEach((m, idx) => moveNumberMap.set(`${m.x},${m.y}`, idx + 1));
+        board = unflattenBoard(currentRoomData.board);
+        history.forEach((m, idx) => moveNumMap.set(`${m.x},${m.y}`, idx + 1));
+        lastMove = currentRoomData.lastMove;
       }
 
-      const winLine = isReviewing ? [] : (currentRoomData.winLine || []);
-
+      // 착수된 돌
       for (let y = 0; y < BOARD_SIZE; y++) {
         for (let x = 0; x < BOARD_SIZE; x++) {
           const val = board[y][x];
-          if (val === 0) continue;
-          const cx = boardPadding + x * cellSize;
-          const cy = boardPadding + y * cellSize;
+          if (!val) continue;
+          const cx = padding + x * cellSize;
+          const cy = padding + y * cellSize;
           const r = cellSize * 0.44;
 
           ctx.beginPath();
@@ -626,11 +773,11 @@
           const grad = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.3, r * 0.1, cx, cy, r);
           if (val === 1) {
             grad.addColorStop(0, '#5a5a5a');
-            grad.addColorStop(0.5, '#1e1e1e');
+            grad.addColorStop(0.5, '#1c1c1c');
             grad.addColorStop(1, '#080808');
           } else {
             grad.addColorStop(0, '#ffffff');
-            grad.addColorStop(0.65, '#f0eee9');
+            grad.addColorStop(0.65, '#f1ece1');
             grad.addColorStop(1, '#c9c4ba');
           }
           ctx.beginPath();
@@ -638,280 +785,356 @@
           ctx.fillStyle = grad;
           ctx.fill();
 
-          const moveNum = moveNumberMap.get(`${x},${y}`);
-          if (showNumbers && moveNum) {
+          const num = moveNumMap.get(`${x},${y}`);
+          if (showNumbers && num) {
             ctx.fillStyle = val === 1 ? '#ffffff' : '#1c1917';
-            ctx.font = `bold ${Math.max(9, Math.floor(cellSize * 0.34))}px sans-serif`;
+            ctx.font = `bold ${Math.max(9, Math.floor(cellSize * 0.35))}px sans-serif`;
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillText(String(moveNum), cx, cy + 0.5);
+            ctx.fillText(String(num), cx, cy + 0.5);
           } else if (lastMove && lastMove.x === x && lastMove.y === y) {
             ctx.beginPath();
-            ctx.arc(cx, cy, r * 0.28, 0, Math.PI * 2);
+            ctx.arc(cx, cy, r * 0.27, 0, Math.PI * 2);
             ctx.fillStyle = '#ef4444';
             ctx.fill();
-            ctx.strokeStyle = '#ffffff';
-            ctx.lineWidth = 1.5;
-            ctx.stroke();
           }
         }
       }
 
+      // 승리 라인
+      const winLine = isReviewing ? [] : (currentRoomData.winLine || []);
       if (winLine.length >= 5) {
         const first = winLine[0];
         const last = winLine[winLine.length - 1];
         ctx.beginPath();
-        ctx.moveTo(boardPadding + first[0] * cellSize, boardPadding + first[1] * cellSize);
-        ctx.lineTo(boardPadding + last[0] * cellSize, boardPadding + last[1] * cellSize);
-        ctx.strokeStyle = 'rgba(239, 68, 68, 0.85)';
+        ctx.moveTo(padding + first[0] * cellSize, padding + first[1] * cellSize);
+        ctx.lineTo(padding + last[0] * cellSize, padding + last[1] * cellSize);
+        ctx.strokeStyle = 'rgba(239, 68, 68, 0.88)';
         ctx.lineWidth = Math.max(4, cellSize * 0.16);
         ctx.lineCap = 'round';
         ctx.stroke();
       }
 
-      if (!isReviewing && currentRoomData.rule === 'renju' && currentRoomData.status === 'playing' &&
-          currentRoomData.turn === 'black' && (isLocalMode || myRole === 'black')) {
-        ctx.strokeStyle = 'rgba(220, 38, 38, 0.5)';
+      // 렌주룰 금수 표시
+      if (!isReviewing && currentRoomData.rule === 'renju' && currentRoomData.status === 'playing' && currentRoomData.turn === 'black') {
+        ctx.strokeStyle = 'rgba(220, 38, 38, 0.55)';
         ctx.lineWidth = 2;
         const m = cellSize * 0.22;
         for (let y = 0; y < BOARD_SIZE; y++) {
           for (let x = 0; x < BOARD_SIZE; x++) {
             if (board[y][x] === 0 && getForbiddenReason(board, x, y)) {
-              const cx = boardPadding + x * cellSize;
-              const cy = boardPadding + y * cellSize;
+              const cx = padding + x * cellSize;
+              const cy = padding + y * cellSize;
               ctx.beginPath();
-              ctx.moveTo(cx - m, cy - m); ctx.lineTo(cx + m, cy + m);
-              ctx.moveTo(cx + m, cy - m); ctx.lineTo(cx - m, cy + m);
+              ctx.moveTo(cx - m, cy - m);
+              ctx.lineTo(cx + m, cy + m);
+              ctx.moveTo(cx + m, cy - m);
+              ctx.lineTo(cx - m, cy + m);
               ctx.stroke();
             }
           }
         }
       }
 
-      if (hoverCell && !pendingMove && !isReviewing && currentRoomData.status === 'playing' &&
-          (isLocalMode || myRole === currentRoomData.turn) && board[hoverCell.y][hoverCell.x] === 0) {
-        const cx = boardPadding + hoverCell.x * cellSize;
-        const cy = boardPadding + hoverCell.y * cellSize;
-        const r = cellSize * 0.42;
-        ctx.save();
-        ctx.globalAlpha = 0.35;
-        ctx.beginPath();
-        ctx.arc(cx, cy, r, 0, Math.PI * 2);
-        const activeColor = isLocalMode ? currentRoomData.turn : myRole;
-        ctx.fillStyle = activeColor === 'black' ? '#111111' : '#f8f8f8';
-        ctx.fill();
-        ctx.restore();
+      // 마우스 호버 미리보기
+      if (hoverCell && !pendingMove && !isReviewing && currentRoomData.status === 'playing') {
+        const canHover = isLocalMode || (isAiMode && currentRoomData.turn !== aiColor) || (!isLocalMode && !isAiMode && myRole === currentRoomData.turn);
+        if (canHover && board[hoverCell.y][hoverCell.x] === 0) {
+          const cx = padding + hoverCell.x * cellSize;
+          const cy = padding + hoverCell.y * cellSize;
+          ctx.save();
+          ctx.globalAlpha = 0.35;
+          ctx.beginPath();
+          ctx.arc(cx, cy, cellSize * 0.44, 0, Math.PI * 2);
+          ctx.fillStyle = currentRoomData.turn === 'black' ? '#111111' : '#f8f8f8';
+          ctx.fill();
+          ctx.restore();
+        }
       }
 
+      // 착수 확인 대기 중 돌
       if (pendingMove) {
-        const cx = boardPadding + pendingMove.x * cellSize;
-        const cy = boardPadding + pendingMove.y * cellSize;
-        const r = cellSize * 0.44;
+        const cx = padding + pendingMove.x * cellSize;
+        const cy = padding + pendingMove.y * cellSize;
         ctx.save();
-        ctx.globalAlpha = 0.55;
+        ctx.globalAlpha = 0.6;
         ctx.beginPath();
-        ctx.arc(cx, cy, r, 0, Math.PI * 2);
-        const activeColor = isLocalMode ? currentRoomData.turn : myRole;
-        ctx.fillStyle = activeColor === 'black' ? '#111111' : '#f8f8f8';
+        ctx.arc(cx, cy, cellSize * 0.44, 0, Math.PI * 2);
+        ctx.fillStyle = currentRoomData.turn === 'black' ? '#111111' : '#f8f8f8';
         ctx.fill();
-        ctx.restore();
-        ctx.beginPath();
-        ctx.arc(cx, cy, r + 2, 0, Math.PI * 2);
-        ctx.strokeStyle = '#f59e0b';
         ctx.lineWidth = 2.5;
+        ctx.strokeStyle = '#f59e0b';
         ctx.stroke();
+        ctx.restore();
       }
     }
 
-    // ==================== AI 로직 ====================
-    function pickAiMove(board, myColStr, rule) {
-      const me = myColStr === 'black' ? 1 : 2;
-      const opp = me === 1 ? 2 : 1;
-      let bestScore = -1;
-      let bestMove = { x: 7, y: 7 };
-
-      const evalLine = (x, y, color) => {
-        let total = 0;
-        for (const [dx, dy] of DIRS) {
-          let cnt = 1;
-          let open = 0;
-          let nx = x + dx, ny = y + dy;
-          while (inBounds(nx, ny) && board[ny][nx] === color) { cnt++; nx += dx; ny += dy; }
-          if (inBounds(nx, ny) && board[ny][nx] === 0) open++;
-          nx = x - dx; ny = y - dy;
-          while (inBounds(nx, ny) && board[ny][nx] === color) { cnt++; nx -= dx; ny -= dy; }
-          if (inBounds(nx, ny) && board[ny][nx] === 0) open++;
-
-          if (cnt >= 5) total += 100000;
-          else if (cnt === 4 && open === 2) total += 15000;
-          else if (cnt === 4 && open === 1) total += 2500;
-          else if (cnt === 3 && open === 2) total += 2000;
-          else if (cnt === 3 && open === 1) total += 250;
-          else if (cnt === 2 && open === 2) total += 120;
-          else if (cnt === 2 && open === 1) total += 25;
-        }
-        return total;
-      };
-
-      for (let y = 0; y < BOARD_SIZE; y++) {
-        for (let x = 0; x < BOARD_SIZE; x++) {
-          if (board[y][x] !== 0) continue;
-          if (rule === 'renju' && me === 1 && getForbiddenReason(board, x, y)) continue;
-          const centerBonus = 14 - (Math.abs(x - 7) + Math.abs(y - 7));
-          const score = evalLine(x, y, me) + evalLine(x, y, opp) * 0.92 + centerBonus + Math.random() * 5;
-          if (score > bestScore) {
-            bestScore = score;
-            bestMove = { x, y };
-          }
-        }
-      }
-      return bestMove;
+    function getCellFromPointer(e) {
+      const rect = canvas.getBoundingClientRect();
+      const showCoords = document.getElementById('toggle-coords').checked;
+      const padding = showCoords ? rect.width * 0.068 : rect.width * 0.045;
+      const cellSize = (rect.width - padding * 2) / (BOARD_SIZE - 1);
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+      const x = Math.round((px - padding) / cellSize);
+      const y = Math.round((py - padding) / cellSize);
+      if (!inBounds(x, y)) return null;
+      const dist = Math.hypot(px - (padding + x * cellSize), py - (padding + y * cellSize));
+      return dist <= cellSize * 0.52 ? { x, y } : null;
     }
 
-    // ==================== UI 렌더링 ====================
-    function renderChat(messages) {
-      const box = document.getElementById('chat-messages');
-      box.innerHTML = '';
-      if (!messages || messages.length === 0) {
-        box.innerHTML = '<div class="text-center text-stone-400 py-8">아직 채팅이 없습니다.</div>';
-        return;
+    // ---------------- UI 렌더링 ----------------
+    function renderGameUI() {
+      if (!currentRoomData) return;
+      const r = currentRoomData;
+
+      document.getElementById('game-room-code').textContent = currentRoomId || (isAiMode ? 'AI' : 'LOCAL');
+      document.getElementById('game-rule-badge').textContent = r.rule === 'renju' ? '렌주 룰' : '자유 룰';
+      document.getElementById('name-black').textContent = r.blackName || '흑돌';
+      document.getElementById('name-white').textContent = r.whiteName || '백돌';
+      document.getElementById('score-black').textContent = `${r.blackWins || 0}승`;
+      document.getElementById('score-white').textContent = `${r.whiteWins || 0}승`;
+      document.getElementById('spectator-count').textContent = `관전 ${r.spectatorCount || 0}`;
+
+      const isBlackTurn = r.turn === 'black' && r.status === 'playing';
+      const isWhiteTurn = r.turn === 'white' && r.status === 'playing';
+      document.getElementById('card-black').className = `rounded-2xl p-3 bg-white dark:bg-stone-900 border-2 shadow-sm flex items-center justify-between transition ${isBlackTurn ? 'border-amber-500' : 'border-transparent'}`;
+      document.getElementById('card-white').className = `rounded-2xl p-3 bg-white dark:bg-stone-900 border-2 shadow-sm flex items-center justify-between transition ${isWhiteTurn ? 'border-amber-500' : 'border-transparent'}`;
+      document.getElementById('turn-badge-black').classList.toggle('hidden', !isBlackTurn);
+      document.getElementById('turn-badge-white').classList.toggle('hidden', !isWhiteTurn);
+
+      const banner = document.getElementById('game-status-banner');
+      if (r.status === 'waiting') {
+        banner.textContent = '상대방 입장을 기다리는 중입니다...';
+      } else if (r.status === 'playing') {
+        banner.textContent = `${r.turn === 'black' ? '흑돌' : '백돌'} 차례입니다.`;
+      } else {
+        const winnerLabel = r.winner === 'black' ? '흑돌 승리' : r.winner === 'white' ? '백돌 승리' : '무승부';
+        banner.textContent = `대국 종료 — ${winnerLabel}${r.winReason ? ` (${r.winReason})` : ''}`;
       }
-      for (const m of messages) {
-        const isMe = m.uid === myUid;
-        const wrap = document.createElement('div');
-        wrap.className = `flex flex-col ${isMe ? 'items-end' : 'items-start'}`;
-        wrap.innerHTML = `
-          <span class="text-[10px] text-stone-400 mb-0.5 px-1">${m.nick || '익명'}</span>
-          <div class="px-3 py-1.5 rounded-2xl max-w-[85%] break-words ${isMe ? 'bg-amber-500 text-white' : 'bg-stone-100 dark:bg-stone-800'}"></div>
-        `;
-        wrap.querySelector('div').textContent = m.text;
-        box.appendChild(wrap);
+
+      // 착수 확인 바
+      document.getElementById('confirm-bar').classList.toggle('hidden', !pendingMove);
+
+      // 기보 복기 바
+      const history = Array.isArray(r.history) ? r.history : [];
+      const reviewBar = document.getElementById('review-bar');
+      const canReview = r.status === 'finished' && history.length > 0;
+      reviewBar.classList.toggle('hidden', !canReview);
+      if (canReview) {
+        const curStep = reviewStep === null ? history.length : reviewStep;
+        document.getElementById('review-step-label').textContent = `${curStep} / ${history.length}`;
       }
-      box.scrollTop = box.scrollHeight;
+
+      // 최근 착수 기록
+      const logStrip = document.getElementById('move-log-strip');
+      if (!history.length) {
+        logStrip.textContent = '최근 착수: 아직 없음';
+      } else {
+        const recent = history.slice(-5).map((m, idx) => {
+          const num = history.length - Math.min(5, history.length) + idx + 1;
+          const coord = `${COORD_COLS[m.x]}${BOARD_SIZE - m.y}`;
+          return `${num}.${coord}`;
+        });
+        logStrip.textContent = `최근 착수: ${recent.join(' ')}`;
+      }
+
+      // 무르기 요청 배너
+      const reqBanner = document.getElementById('request-banner');
+      if (!isLocalMode && !isAiMode && r.undoRequestBy && r.undoRequestBy !== myUid && r.status === 'playing') {
+        reqBanner.classList.remove('hidden');
+        document.getElementById('request-text').textContent = '상대가 무르기를 요청했습니다.';
+      } else {
+        reqBanner.classList.add('hidden');
+      }
+
+      // 리액션 동기화
+      if (r.reaction && r.reaction.id && r.reaction.id !== lastShownReactionId) {
+        lastShownReactionId = r.reaction.id;
+        spawnFloatingReaction(r.reaction.emoji);
+      }
+
+      drawBoard();
     }
 
-    function showReaction(emoji) {
+    function spawnFloatingReaction(emoji) {
       const layer = document.getElementById('reaction-layer');
       const el = document.createElement('div');
-      el.className = 'reaction-float absolute bottom-8 left-1/2 text-5xl drop-shadow-lg';
-      el.style.marginLeft = `${(Math.random() - 0.5) * 120}px`;
+      el.className = 'reaction-float absolute bottom-10 text-4xl';
+      el.style.left = `${20 + Math.random() * 60}%`;
       el.textContent = emoji;
       layer.appendChild(el);
       setTimeout(() => el.remove(), 1900);
     }
 
-    function renderGameUI() {
-      const d = currentRoomData;
-      if (!d) return;
-
-      document.getElementById('name-black').textContent = d.blackName || '흑돌';
-      document.getElementById('name-white').textContent = d.whiteName || '대기 중...';
-      document.getElementById('score-black').textContent = `${d.blackWins || 0}승`;
-      document.getElementById('score-white').textContent = `${d.whiteWins || 0}승`;
-      document.getElementById('game-rule-badge').textContent = d.rule === 'renju' ? '렌주 룰' : '자유 룰';
-      document.getElementById('spectator-count').textContent = `관전 ${d.spectatorCount || 0}`;
-
-      const blackCard = document.getElementById('card-black');
-      const whiteCard = document.getElementById('card-white');
-      const bBadge = document.getElementById('turn-badge-black');
-      const wBadge = document.getElementById('turn-badge-white');
-
-      if (d.status === 'playing' && d.turn === 'black') {
-        blackCard.classList.add('border-amber-500'); blackCard.classList.remove('border-transparent');
-        whiteCard.classList.remove('border-amber-500'); whiteCard.classList.add('border-transparent');
-        bBadge.classList.remove('hidden'); wBadge.classList.add('hidden');
-      } else if (d.status === 'playing' && d.turn === 'white') {
-        whiteCard.classList.add('border-amber-500'); whiteCard.classList.remove('border-transparent');
-        blackCard.classList.remove('border-amber-500'); blackCard.classList.add('border-transparent');
-        wBadge.classList.remove('hidden'); bBadge.classList.add('hidden');
-      } else {
-        blackCard.classList.remove('border-amber-500'); blackCard.classList.add('border-transparent');
-        whiteCard.classList.remove('border-amber-500'); whiteCard.classList.add('border-transparent');
-        bBadge.classList.add('hidden'); wBadge.classList.add('hidden');
-      }
-
-      const banner = document.getElementById('game-status-banner');
-      if (d.status === 'waiting') {
-        banner.textContent = '상대방의 입장을 기다리고 있습니다...';
-      } else if (d.status === 'playing') {
-        const who = d.turn === 'black' ? '흑돌' : '백돌';
-        banner.textContent = isAiMode && d.turn === aiColor ? `AI(${who})가 수읽기 중입니다...` : `${who} 차례입니다.`;
-      } else if (d.status === 'finished') {
-        if (d.winner === 'draw') banner.textContent = `무승부! (${d.winReason || ''})`;
-        else banner.textContent = `${d.winner === 'black' ? '흑돌' : '백돌'} 승리! (${d.winReason || '대국 종료'})`;
-      }
-
-      const reqBanner = document.getElementById('request-banner');
-      const reqText = document.getElementById('request-text');
-      if (!isLocalMode && d.undoRequestBy && d.undoRequestBy !== myRole && myRole !== 'spectator') {
-        reqText.textContent = '상대가 무르기를 요청했습니다.';
-        reqBanner.classList.remove('hidden');
-      } else if (!isLocalMode && d.rematchRequestBy && d.rematchRequestBy !== myRole && myRole !== 'spectator') {
-        reqText.textContent = '상대가 재대국을 요청했습니다.';
-        reqBanner.classList.remove('hidden');
-      } else {
-        reqBanner.classList.add('hidden');
-      }
-
-      document.getElementById('confirm-bar').classList.toggle('hidden', !pendingMove);
-
-      const hist = Array.isArray(d.history) ? d.history : [];
-      const revBar = document.getElementById('review-bar');
-      if (d.status === 'finished' && hist.length > 0) {
-        revBar.classList.remove('hidden');
-        const step = reviewStep === null ? hist.length : reviewStep;
-        document.getElementById('review-step-label').textContent = `${step} / ${hist.length}`;
-      } else {
-        reviewStep = null;
-        revBar.classList.add('hidden');
-      }
-
-      const logEl = document.getElementById('move-log-strip');
-      if (hist.length === 0) {
-        logEl.textContent = '최근 착수: 아직 없음';
-      } else {
-        const recent = hist.slice(-5).map((m, idx) => {
-          const num = hist.length - Math.min(5, hist.length) + idx + 1;
-          return `${num}.${COORD_COLS[m.x]}${BOARD_SIZE - m.y}`;
-        }).join('  ');
-        logEl.textContent = `최근 착수: ${recent}`;
-      }
-
-      updateTimerLoop();
-      drawBoard();
+    function startTurnTimer() {
+      clearInterval(timerInterval);
+      timerInterval = setInterval(() => {
+        const pill = document.getElementById('game-timer-pill');
+        if (!currentRoomData || currentRoomData.status !== 'playing') {
+          pill.textContent = `${TURN_SECONDS}s`;
+          return;
+        }
+        const elapsed = Math.floor((Date.now() - (currentRoomData.turnStartedAt || Date.now())) / 1000);
+        const remain = Math.max(0, TURN_SECONDS - elapsed);
+        pill.textContent = `${remain}s`;
+      }, 500);
     }
 
-    function updateTimerLoop() {
-      if (timerInterval) clearInterval(timerInterval);
-      const pill = document.getElementById('game-timer-pill');
-      if (!currentRoomData || currentRoomData.status !== 'playing') {
-        pill.textContent = '--';
+    // ---------------- 착수 처리 ----------------
+    function attemptMove(x, y) {
+      if (!currentRoomData || currentRoomData.status !== 'playing') return;
+      if (reviewStep !== null) {
+        reviewStep = null;
+        renderGameUI();
         return;
       }
-      const tick = () => {
-        if (!currentRoomData || currentRoomData.status !== 'playing') return;
-        const elapsed = Math.floor((Date.now() - (currentRoomData.turnStartedAt || Date.now())) / 1000);
-        const remain = Math.max(0, TURN_TIME_SEC - elapsed);
-        pill.textContent = `${remain}s`;
-        pill.className = `px-3 py-1 rounded-xl font-mono text-sm font-bold min-w-[54px] text-center ${
-          remain <= 7 ? 'bg-rose-600 text-white animate-pulse' : 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900'
-        }`;
-      };
-      tick();
-      timerInterval = setInterval(tick, 500);
+
+      const board = unflattenBoard(currentRoomData.board);
+      if (board[y][x] !== 0) return;
+
+      if (!isLocalMode && !isAiMode && myRole !== currentRoomData.turn) {
+        showToast('내 차례가 아닙니다.', 'error');
+        return;
+      }
+      if (isAiMode && currentRoomData.turn === aiColor) {
+        showToast('AI가 생각 중입니다.', 'info');
+        return;
+      }
+
+      if (currentRoomData.rule === 'renju' && currentRoomData.turn === 'black') {
+        const reason = getForbiddenReason(board, x, y);
+        if (reason) {
+          showToast(reason, 'error');
+          return;
+        }
+      }
+
+      if (document.getElementById('toggle-confirm-move').checked) {
+        pendingMove = { x, y };
+        renderGameUI();
+        return;
+      }
+      commitMove(x, y);
     }
 
-    // ==================== 방 입장 / 로컬 / AI 시작 ====================
-    function startLocalGame(options = {}) {
-      const rule = document.getElementById('select-rule').value || 'free';
-      isAiMode = !!options.ai;
-      aiColor = options.aiColor || 'white';
-      isLocalMode = true;
-      reviewStep = null;
-      currentRoomId = isAiMode ? 'AI-MATCH' : 'LOCAL';
-      myRole = isAiMode ? (aiColor === 'black' ? 'white' : 'black') : 'black';
+    async function commitMove(x, y) {
       pendingMove = null;
-      const now = Date.now();
+      if (!currentRoomData || currentRoomData.status !== 'playing') return;
+
+      const board = unflattenBoard(currentRoomData.board);
+      if (board[y][x] !== 0) return;
+
+      const color = currentRoomData.turn;
+      const stoneVal = color === 'black' ? 1 : 2;
+      board[y][x] = stoneVal;
+
+      const history = Array.isArray(currentRoomData.history) ? [...currentRoomData.history] : [];
+      history.push({ x, y, color });
+
+      const winCheck = checkWin(board, x, y, stoneVal, currentRoomData.rule);
+      const isDraw = !winCheck.won && history.length >= BOARD_SIZE * BOARD_SIZE;
+
+      const nextStatus = winCheck.won || isDraw ? 'finished' : 'playing';
+      const nextWinner = winCheck.won ? color : (isDraw ? 'draw' : null);
+      const nextTurn = color === 'black' ? 'white' : 'black';
+
+      const patch = {
+        board: flattenBoard(board),
+        history,
+        lastMove: { x, y, color },
+        winLine: winCheck.won ? winCheck.line : [],
+        status: nextStatus,
+        winner: nextWinner,
+        winReason: winCheck.won ? '5목 완성' : (isDraw ? '무승부' : ''),
+        turn: nextTurn,
+        turnStartedAt: Date.now(),
+        undoRequestBy: null,
+        updatedAt: Date.now()
+      };
+
+      if (winCheck.won) {
+        if (color === 'black') patch.blackWins = (currentRoomData.blackWins || 0) + 1;
+        else patch.whiteWins = (currentRoomData.whiteWins || 0) + 1;
+      }
+
+      playStoneSound(winCheck.won);
+
+      if (isLocalMode || isAiMode) {
+        currentRoomData = { ...currentRoomData, ...patch };
+        renderGameUI();
+
+        if (isAiMode && currentRoomData.status === 'playing' && currentRoomData.turn === aiColor) {
+          setTimeout(() => {
+            if (!isAiMode || !currentRoomData || currentRoomData.status !== 'playing') return;
+            const aiBoard = unflattenBoard(currentRoomData.board);
+            const aiStone = aiColor === 'black' ? 1 : 2;
+            const aiMove = pickAiMove(aiBoard, aiStone, currentRoomData.rule);
+            commitMove(aiMove.x, aiMove.y);
+          }, 350);
+        }
+        return;
+      }
+
+      if (!db || !currentRoomId) return;
+      try {
+        await runTransaction(db, async (tx) => {
+          const ref = doc(db, 'rooms', currentRoomId);
+          const snap = await tx.get(ref);
+          if (!snap.exists()) return;
+          const data = snap.data();
+          if (data.status !== 'playing' || data.turn !== color) return;
+          const curBoard = unflattenBoard(data.board);
+          if (curBoard[y][x] !== 0) return;
+          tx.update(ref, patch);
+        });
+      } catch (err) {
+        handleFirestoreError(err, '착수 반영에 실패했습니다.');
+      }
+    }
+
+    // ---------------- 화면 전환 & 모드 시작 ----------------
+    function enterGameView() {
+      document.getElementById('view-lobby').classList.add('hidden');
+      document.getElementById('view-game').classList.remove('hidden');
+      reviewStep = null;
+      pendingMove = null;
+      startTurnTimer();
+      resizeCanvas();
+      renderGameUI();
+    }
+
+    function leaveGameView() {
+      clearInterval(timerInterval);
+      if (unsubCurrentRoom) { unsubCurrentRoom(); unsubCurrentRoom = null; }
+      if (unsubMessages) { unsubMessages(); unsubMessages = null; }
+      currentRoomId = null;
+      currentRoomData = null;
+      isLocalMode = false;
+      isAiMode = false;
+      myRole = 'spectator';
+      pendingMove = null;
+      reviewStep = null;
+      document.getElementById('chat-messages').innerHTML = '';
+      document.getElementById('view-game').classList.add('hidden');
+      document.getElementById('view-lobby').classList.remove('hidden');
+      updateModeBadge();
+    }
+
+    function updateModeBadge() {
+      const badge = document.getElementById('mode-badge');
+      badge.classList.remove('hidden');
+      if (isAiMode) badge.textContent = 'AI 대전';
+      else if (isLocalMode) badge.textContent = '로컬 2인';
+      else if (isFirebaseConfigured && !firestorePermissionBlocked) badge.textContent = '온라인 모드';
+      else badge.textContent = '로컬 모드';
+    }
+
+    function startLocalGame() {
+      isLocalMode = true;
+      isAiMode = false;
+      myRole = 'black';
+      const rule = document.getElementById('select-rule').value;
       currentRoomData = {
         rule,
         status: 'playing',
@@ -922,43 +1145,101 @@
         winLine: [],
         winner: null,
         winReason: '',
-        blackUid: isAiMode && aiColor === 'black' ? 'ai' : 'local-black',
-        blackName: isAiMode ? (aiColor === 'black' ? '🤖 AI 고수' : myNickname) : `${myNickname} (흑)`,
-        whiteUid: isAiMode && aiColor === 'white' ? 'ai' : 'local-white',
-        whiteName: isAiMode ? (aiColor === 'white' ? '🤖 AI 고수' : myNickname) : '게스트 (백)',
+        blackName: `${myNickname} (흑)`,
+        whiteName: '상대 (백)',
         blackWins: 0,
         whiteWins: 0,
-        turnStartedAt: now,
-        undoRequestBy: null,
-        rematchRequestBy: null,
         spectatorCount: 0,
-        reaction: null,
-        updatedAt: now
+        turnStartedAt: Date.now()
       };
-      document.getElementById('view-lobby').classList.add('hidden');
-      document.getElementById('view-game').classList.remove('hidden');
-      document.getElementById('game-room-code').textContent = currentRoomId;
-      renderChat([]);
-      renderGameUI();
-      setTimeout(resizeCanvas, 50);
+      appendLocalChat('시스템', '한 기기 2인 로컬 대전을 시작했습니다.');
+      enterGameView();
+    }
 
-      if (isAiMode && aiColor === 'black') {
-        setTimeout(() => commitMove(7, 7), 450);
+    function startAiGame(userColor) {
+      isAiMode = true;
+      isLocalMode = false;
+      aiColor = userColor === 'black' ? 'white' : 'black';
+      myRole = userColor;
+      const rule = document.getElementById('select-rule').value;
+      currentRoomData = {
+        rule,
+        status: 'playing',
+        turn: 'black',
+        board: flattenBoard(createEmptyBoard()),
+        history: [],
+        lastMove: null,
+        winLine: [],
+        winner: null,
+        winReason: '',
+        blackName: userColor === 'black' ? myNickname : 'AI (흑)',
+        whiteName: userColor === 'white' ? myNickname : 'AI (백)',
+        blackWins: 0,
+        whiteWins: 0,
+        spectatorCount: 0,
+        turnStartedAt: Date.now()
+      };
+      appendLocalChat('시스템', `AI 대전을 시작했습니다. 당신은 ${userColor === 'black' ? '흑돌' : '백돌'}입니다.`);
+      enterGameView();
+
+      if (aiColor === 'black') {
+        setTimeout(() => commitMove(7, 7), 400);
       }
+    }
+
+    function appendLocalChat(sender, text) {
+      const box = document.getElementById('chat-messages');
+      const div = document.createElement('div');
+      div.innerHTML = `<span class="font-bold text-amber-600 dark:text-amber-400">${escapeHtml(sender)}:</span> <span>${escapeHtml(text)}</span>`;
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    // ---------------- Firebase 연동 ----------------
+    function subscribeRoomList() {
+      if (!db) return;
+      if (unsubRooms) unsubRooms();
+      const q = query(collection(db, 'rooms'), orderBy('updatedAt', 'desc'), limit(12));
+      unsubRooms = onSnapshot(q, (snap) => {
+        const listEl = document.getElementById('room-list');
+        const countEl = document.getElementById('room-count-badge');
+        const rooms = [];
+        snap.forEach((d) => rooms.push({ id: d.id, ...d.data() }));
+        countEl.textContent = `${rooms.length}개 방`;
+        if (!rooms.length) {
+          listEl.innerHTML = '<div class="col-span-full py-8 text-center text-sm text-stone-400">생성된 방이 없습니다. 첫 방을 만들어 보세요!</div>';
+          return;
+        }
+        listEl.innerHTML = rooms.map((r) => {
+          const statusLabel = r.status === 'waiting' ? '대기중' : r.status === 'playing' ? '대국중' : '종료';
+          return `
+            <button data-room-id="${escapeHtml(r.id)}" class="room-card text-left p-4 rounded-2xl bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-700 hover:border-amber-500 transition space-y-1.5">
+              <div class="flex items-center justify-between">
+                <span class="font-mono font-bold text-sm">${escapeHtml(r.id)}</span>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200">${statusLabel}</span>
+              </div>
+              <div class="text-xs text-stone-500 truncate">흑: ${escapeHtml(r.blackName || '-')} / 백: ${escapeHtml(r.whiteName || '대기중')}</div>
+            </button>
+          `;
+        }).join('');
+
+        listEl.querySelectorAll('.room-card').forEach((btn) => {
+          btn.addEventListener('click', () => joinRoom(btn.dataset.roomId));
+        });
+      }, (err) => handleFirestoreError(err, '방 목록을 불러오지 못했습니다.'));
     }
 
     async function createRoom() {
       if (!db || firestorePermissionBlocked) {
-        showToast('온라인 방 생성이 불가해 로컬 모드로 시작합니다.', 'info');
-        startLocalGame({ ai: false });
+        showToast('Firebase 연동 전입니다. 로컬 2인 또는 AI 대전을 이용해 주세요.', 'info');
         return;
       }
-      const customCode = document.getElementById('input-create-code').value.trim().toUpperCase();
-      const roomId = customCode || Math.random().toString(36).slice(2, 7).toUpperCase();
-      const rule = document.getElementById('select-rule').value || 'free';
+      const custom = document.getElementById('input-create-code').value.trim().toUpperCase();
+      const roomId = custom || Math.random().toString(36).slice(2, 7).toUpperCase();
+      const rule = document.getElementById('select-rule').value;
       const now = Date.now();
       try {
-        await setDoc(roomDocRef(roomId), {
+        await setDoc(doc(db, 'rooms', roomId), {
           rule,
           status: 'waiting',
           turn: 'black',
@@ -974,525 +1255,356 @@
           whiteName: null,
           blackWins: 0,
           whiteWins: 0,
-          turnStartedAt: now,
-          undoRequestBy: null,
-          rematchRequestBy: null,
           spectatorCount: 0,
           reaction: null,
+          turnStartedAt: now,
           updatedAt: now
         });
-        joinRoom(roomId);
+        await joinRoom(roomId);
       } catch (err) {
         handleFirestoreError(err, '방 생성에 실패했습니다.');
       }
     }
 
     async function joinRoom(roomId) {
+      const code = (roomId || '').trim().toUpperCase();
+      if (!code) return showToast('방 코드를 입력하세요.', 'error');
       if (!db || firestorePermissionBlocked) {
-        showToast('Firebase 규칙 권한 확인 후 온라인 방에 입장할 수 있습니다.', 'error');
+        showToast('Firebase 연동 전입니다. 로컬 2인 또는 AI 대전을 이용해 주세요.', 'info');
         return;
       }
-      const id = roomId.trim().toUpperCase();
-      if (!id) return showToast('방 코드를 입력해 주세요.', 'error');
+      isLocalMode = false;
+      isAiMode = false;
+      currentRoomId = code;
+      updateModeBadge();
 
       try {
         await runTransaction(db, async (tx) => {
-          const ref = roomDocRef(id);
+          const ref = doc(db, 'rooms', code);
           const snap = await tx.get(ref);
-          if (!snap.exists()) throw new Error('존재하지 않는 방 코드입니다.');
+          if (!snap.exists()) throw new Error('존재하지 않는 방입니다.');
           const data = snap.data();
           if (data.blackUid === myUid) {
             myRole = 'black';
+          } else if (!data.whiteUid && data.status === 'waiting') {
+            myRole = 'white';
+            tx.update(ref, { whiteUid: myUid, whiteName: myNickname, status: 'playing', turnStartedAt: Date.now(), updatedAt: Date.now() });
           } else if (data.whiteUid === myUid) {
             myRole = 'white';
-          } else if (!data.whiteUid) {
-            myRole = 'white';
-            tx.update(ref, {
-              whiteUid: myUid,
-              whiteName: myNickname,
-              status: 'playing',
-              turnStartedAt: Date.now(),
-              updatedAt: Date.now()
-            });
           } else {
             myRole = 'spectator';
             tx.update(ref, { spectatorCount: (data.spectatorCount || 0) + 1 });
           }
         });
-        isLocalMode = false;
-        isAiMode = false;
-        currentRoomId = id;
-        enterRoomView(id);
       } catch (err) {
         handleFirestoreError(err, '방 입장에 실패했습니다.');
+        return;
       }
-    }
-
-    function enterRoomView(roomId) {
-      document.getElementById('view-lobby').classList.add('hidden');
-      document.getElementById('view-game').classList.remove('hidden');
-      document.getElementById('game-room-code').textContent = roomId;
 
       if (unsubCurrentRoom) unsubCurrentRoom();
-      if (unsubMessages) unsubMessages();
-
-      unsubCurrentRoom = onSnapshot(roomDocRef(roomId), (snap) => {
+      unsubCurrentRoom = onSnapshot(doc(db, 'rooms', code), (snap) => {
         if (!snap.exists()) return;
-        const prevLen = currentRoomData ? (currentRoomData.history || []).length : 0;
         currentRoomData = snap.data();
-        if ((currentRoomData.history || []).length > prevLen) playStoneSound();
-        if (currentRoomData.reaction && currentRoomData.reaction.id !== lastShownReactionId) {
-          lastShownReactionId = currentRoomData.reaction.id;
-          showReaction(currentRoomData.reaction.emoji);
-        }
         renderGameUI();
-      }, (err) => handleFirestoreError(err));
+      }, (err) => handleFirestoreError(err, '방 동기화 오류'));
 
-      const msgQuery = query(collection(db, 'rooms', roomId, 'messages'), orderBy('createdAt', 'asc'), limit(60));
-      unsubMessages = onSnapshot(msgQuery, (snap) => {
-        const list = snap.docs.map(d => d.data());
-        renderChat(list);
-      }, (err) => handleFirestoreError(err));
-
-      setTimeout(resizeCanvas, 50);
-    }
-
-    function subscribeRoomList() {
-      if (!db) return;
-      const q = query(collection(db, 'rooms'), orderBy('updatedAt', 'desc'), limit(24));
-      unsubRooms = onSnapshot(q, (snap) => {
-        const listEl = document.getElementById('room-list');
-        document.getElementById('room-count-badge').textContent = `${snap.size}개 방`;
-        if (snap.empty) {
-          listEl.innerHTML = '<div class="col-span-full py-8 text-center text-sm text-stone-400">생성된 방이 없습니다. 첫 방을 만들어 보세요!</div>';
-          return;
-        }
-        listEl.innerHTML = '';
-        snap.forEach((docSnap) => {
-          const d = docSnap.data();
-          const card = document.createElement('button');
-          card.className = 'text-left rounded-2xl p-3.5 bg-stone-50 dark:bg-stone-800/70 hover:bg-amber-50 dark:hover:bg-amber-950/30 border border-stone-200 dark:border-stone-700 transition space-y-1.5';
-          const statusLabel = d.status === 'waiting' ? '대기 중' : d.status === 'playing' ? '대국 중' : '종료';
-          card.innerHTML = `
-            <div class="flex items-center justify-between">
-              <span class="font-mono font-bold text-sm">${docSnap.id}</span>
-              <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-stone-200 dark:bg-stone-700">${statusLabel}</span>
-            </div>
-            <div class="text-xs text-stone-500 truncate">${d.blackName || '흑'} vs ${d.whiteName || '대기 중'}</div>
-            <div class="text-[10px] text-amber-600 dark:text-amber-400 font-semibold">${d.rule === 'renju' ? '렌주 룰' : '자유 룰'}</div>
-          `;
-          card.addEventListener('click', () => joinRoom(docSnap.id));
-          listEl.appendChild(card);
+      if (unsubMessages) unsubMessages();
+      const mq = query(collection(db, 'rooms', code, 'messages'), orderBy('createdAt', 'asc'), limit(60));
+      unsubMessages = onSnapshot(mq, (snap) => {
+        const box = document.getElementById('chat-messages');
+        box.innerHTML = '';
+        snap.forEach((d) => {
+          const m = d.data();
+          const row = document.createElement('div');
+          row.innerHTML = `<span class="font-bold text-amber-600 dark:text-amber-400">${escapeHtml(m.sender)}:</span> <span>${escapeHtml(m.text)}</span>`;
+          box.appendChild(row);
         });
-      }, (err) => {
-        handleFirestoreError(err);
-        const listEl = document.getElementById('room-list');
-        listEl.innerHTML = '<div class="col-span-full py-8 text-center text-sm text-rose-400">Firestore 규칙 권한이 없어 방 목록을 불러올 수 없습니다. (로컬/AI 대전은 사용 가능)</div>';
+        box.scrollTop = box.scrollHeight;
       });
+
+      enterGameView();
     }
 
-    // ==================== 착수 처리 ====================
-    function attemptMove(x, y) {
-      if (!currentRoomData || currentRoomData.status !== 'playing') return;
-      if (!isLocalMode && myRole !== currentRoomData.turn) return showToast('상대 차례입니다.', 'info');
-      if (isAiMode && currentRoomData.turn === aiColor) return;
-
-      const board = unflattenBoard(currentRoomData.board);
-      if (board[y][x] !== 0) return;
-
-      const activeColor = isLocalMode ? currentRoomData.turn : myRole;
-      if (currentRoomData.rule === 'renju' && activeColor === 'black') {
-        const reason = getForbiddenReason(board, x, y);
-        if (reason) return showToast(reason, 'error');
-      }
-
-      if (document.getElementById('toggle-confirm-move').checked) {
-        pendingMove = { x, y };
-        renderGameUI();
+    function updateAuthUI() {
+      const badge = document.getElementById('auth-user-badge');
+      const btnLogin = document.getElementById('btn-google-login');
+      const btnLogout = document.getElementById('btn-google-logout');
+      if (currentUser) {
+        badge.textContent = currentUser.displayName || currentUser.email || '로그인됨';
+        btnLogin.classList.add('hidden');
+        btnLogout.classList.remove('hidden');
       } else {
-        commitMove(x, y);
+        badge.textContent = '비로그인';
+        btnLogin.classList.remove('hidden');
+        btnLogout.classList.add('hidden');
       }
     }
 
-    async function commitMove(x, y) {
-      pendingMove = null;
-      if (isLocalMode) {
-        const board = unflattenBoard(currentRoomData.board);
-        const history = Array.isArray(currentRoomData.history) ? [...currentRoomData.history] : [];
-        const activeColor = currentRoomData.turn;
-        const colorVal = activeColor === 'black' ? 1 : 2;
-        if (board[y][x] !== 0) return;
-        board[y][x] = colorVal;
-        history.push({ x, y, color: activeColor });
+    // ---------------- 이벤트 바인딩 ----------------
+    function bindEvents() {
+      // 닉네임
+      const nickInput = document.getElementById('input-nickname');
+      nickInput.value = myNickname;
+      nickInput.addEventListener('change', () => {
+        myNickname = nickInput.value.trim() || '플레이어';
+        localStorage.setItem('gomoku_nick', myNickname);
+      });
 
-        const winLine = checkWin(board, x, y, colorVal, currentRoomData.rule);
-        const now = Date.now();
-        currentRoomData.board = flattenBoard(board);
-        currentRoomData.history = history;
-        currentRoomData.lastMove = { x, y };
-        currentRoomData.updatedAt = now;
+      // 테마 & 사운드
+      document.getElementById('btn-toggle-theme').addEventListener('click', () => {
+        const isDark = document.documentElement.classList.toggle('dark');
+        document.getElementById('icon-theme').textContent = isDark ? '🌙' : '☀️';
+      });
+      document.getElementById('btn-toggle-sound').addEventListener('click', () => {
+        soundEnabled = !soundEnabled;
+        document.getElementById('icon-sound').textContent = soundEnabled ? '🔊' : '🔇';
+        showToast(soundEnabled ? '효과음이 켜졌습니다.' : '효과음이 꺼졌습니다.');
+      });
 
-        if (winLine) {
-          currentRoomData.status = 'finished';
-          currentRoomData.winner = activeColor;
-          currentRoomData.winLine = winLine;
-          currentRoomData.winReason = '5목 완성';
-          if (activeColor === 'black') currentRoomData.blackWins++;
-          else currentRoomData.whiteWins++;
-        } else if (history.length >= BOARD_SIZE * BOARD_SIZE) {
-          currentRoomData.status = 'finished';
-          currentRoomData.winner = 'draw';
-          currentRoomData.winReason = '바둑판 가득 참';
-        } else {
-          currentRoomData.turn = activeColor === 'black' ? 'white' : 'black';
-          currentRoomData.turnStartedAt = now;
+      // 가이드 모달 & 규칙 복사
+      const guideModal = document.getElementById('modal-guide');
+      document.getElementById('btn-open-guide').addEventListener('click', () => guideModal.classList.remove('hidden'));
+      document.getElementById('btn-close-guide').addEventListener('click', () => guideModal.classList.add('hidden'));
+      document.getElementById('btn-close-guide-2').addEventListener('click', () => guideModal.classList.add('hidden'));
+      document.getElementById('btn-copy-rules').addEventListener('click', async () => {
+        const text = document.getElementById('firestore-rules-code').textContent;
+        try {
+          await navigator.clipboard.writeText(text);
+          showToast('보안 규칙이 복사되었습니다.', 'success');
+        } catch (_) {
+          showToast('복사에 실패했습니다. 직접 선택해 복사해 주세요.', 'error');
         }
-        if (!isAiMode) myRole = currentRoomData.turn;
-        playStoneSound();
-        renderGameUI();
+      });
 
-        if (isAiMode && currentRoomData.status === 'playing' && currentRoomData.turn === aiColor) {
-          setTimeout(() => {
-            if (!currentRoomData || currentRoomData.status !== 'playing') return;
-            const mv = pickAiMove(unflattenBoard(currentRoomData.board), aiColor, currentRoomData.rule);
-            commitMove(mv.x, mv.y);
-          }, 380);
+      // Google 로그인 / 로그아웃
+      document.getElementById('btn-google-login').addEventListener('click', async () => {
+        if (!auth) return showToast('Firebase 설정 후 로그인할 수 있습니다.', 'info');
+        try {
+          const provider = new GoogleAuthProvider();
+          await signInWithPopup(auth, provider);
+          showToast('Google 로그인 완료!', 'success');
+        } catch (err) {
+          showToast(err?.message || '로그인에 실패했습니다.', 'error');
         }
-        return;
-      }
+      });
+      document.getElementById('btn-google-logout').addEventListener('click', async () => {
+        if (!auth) return;
+        await signOut(auth);
+        showToast('로그아웃되었습니다.');
+      });
 
-      try {
-        await runTransaction(db, async (tx) => {
-          const ref = roomDocRef(currentRoomId);
-          const snap = await tx.get(ref);
-          if (!snap.exists()) return;
-          const d = snap.data();
-          if (d.status !== 'playing' || d.turn !== myRole) return;
-          const board = unflattenBoard(d.board);
-          if (board[y][x] !== 0) return;
+      // 로비 버튼들
+      document.getElementById('btn-create-room').addEventListener('click', createRoom);
+      document.getElementById('btn-join-room').addEventListener('click', () => joinRoom(document.getElementById('input-join-code').value));
+      document.getElementById('btn-start-local').addEventListener('click', startLocalGame);
+      document.getElementById('btn-ai-black').addEventListener('click', () => startAiGame('black'));
+      document.getElementById('btn-ai-white').addEventListener('click', () => startAiGame('white'));
 
-          const colorVal = myRole === 'black' ? 1 : 2;
-          board[y][x] = colorVal;
-          const history = [...(d.history || []), { x, y, color: myRole }];
-          const winLine = checkWin(board, x, y, colorVal, d.rule);
-          const now = Date.now();
-          const patch = {
-            board: flattenBoard(board),
-            history,
-            lastMove: { x, y },
-            undoRequestBy: null,
-            updatedAt: now
-          };
+      // 대국 상단 & 보기 옵션
+      document.getElementById('btn-leave-room').addEventListener('click', leaveGameView);
+      document.getElementById('btn-copy-code').addEventListener('click', async () => {
+        const code = document.getElementById('game-room-code').textContent;
+        try {
+          await navigator.clipboard.writeText(code);
+          showToast(`방 코드 ${code} 복사됨`, 'success');
+        } catch (_) {}
+      });
+      document.getElementById('toggle-coords').addEventListener('change', drawBoard);
+      document.getElementById('toggle-numbers').addEventListener('change', drawBoard);
 
-          if (winLine) {
-            patch.status = 'finished';
-            patch.winner = myRole;
-            patch.winLine = winLine;
-            patch.winReason = '5목 완성';
-            patch[myRole === 'black' ? 'blackWins' : 'whiteWins'] = (d[myRole === 'black' ? 'blackWins' : 'whiteWins'] || 0) + 1;
-          } else if (history.length >= BOARD_SIZE * BOARD_SIZE) {
-            patch.status = 'finished';
-            patch.winner = 'draw';
-            patch.winReason = '바둑판 가득 참';
-          } else {
-            patch.turn = myRole === 'black' ? 'white' : 'black';
-            patch.turnStartedAt = now;
-          }
-          tx.update(ref, patch);
-        });
-      } catch (err) {
-        handleFirestoreError(err, '착수 중 오류가 발생했습니다.');
-      }
-    }
-
-    // ==================== 이벤트 바인딩 ====================
-    window.addEventListener('resize', resizeCanvas);
-
-    document.getElementById('input-nickname').value = myNickname;
-    document.getElementById('input-nickname').addEventListener('input', (e) => {
-      myNickname = e.target.value.trim() || '플레이어';
-      localStorage.setItem('gomoku_nick', myNickname);
-    });
-
-    if (!db) {
-      document.getElementById('fallback-banner').classList.remove('hidden');
-      document.getElementById('mode-badge').textContent = '로컬/AI 모드';
-    } else {
-      document.getElementById('mode-badge').textContent = '온라인 연결됨';
-      subscribeRoomList();
-    }
-
-    document.getElementById('btn-toggle-theme').addEventListener('click', () => {
-      document.documentElement.classList.toggle('dark');
-      document.getElementById('icon-theme').textContent = document.documentElement.classList.contains('dark') ? '🌙' : '☀️';
-    });
-    document.getElementById('btn-toggle-sound').addEventListener('click', () => {
-      soundEnabled = !soundEnabled;
-      document.getElementById('icon-sound').textContent = soundEnabled ? '🔊' : '🔇';
-    });
-
-    document.getElementById('btn-open-guide').addEventListener('click', () => document.getElementById('modal-guide').classList.remove('hidden'));
-    document.getElementById('btn-close-guide').addEventListener('click', () => document.getElementById('modal-guide').classList.add('hidden'));
-    document.getElementById('btn-close-guide-2').addEventListener('click', () => document.getElementById('modal-guide').classList.add('hidden'));
-
-    document.getElementById('btn-create-room').addEventListener('click', createRoom);
-    document.getElementById('btn-join-room').addEventListener('click', () => joinRoom(document.getElementById('input-join-code').value));
-    document.getElementById('btn-start-local').addEventListener('click', () => startLocalGame({ ai: false }));
-    document.getElementById('btn-ai-black').addEventListener('click', () => startLocalGame({ ai: true, aiColor: 'white' }));
-    document.getElementById('btn-ai-white').addEventListener('click', () => startLocalGame({ ai: true, aiColor: 'black' }));
-
-    document.getElementById('toggle-coords').addEventListener('change', drawBoard);
-    document.getElementById('toggle-numbers').addEventListener('change', drawBoard);
-
-    document.getElementById('btn-leave-room').addEventListener('click', () => {
-      if (unsubCurrentRoom) { unsubCurrentRoom(); unsubCurrentRoom = null; }
-      if (unsubMessages) { unsubMessages(); unsubMessages = null; }
-      if (timerInterval) clearInterval(timerInterval);
-      currentRoomId = null;
-      currentRoomData = null;
-      pendingMove = null;
-      reviewStep = null;
-      document.getElementById('view-game').classList.add('hidden');
-      document.getElementById('view-lobby').classList.remove('hidden');
-    });
-
-    document.getElementById('btn-copy-code').addEventListener('click', () => {
-      const code = document.getElementById('game-room-code').textContent;
-      const ta = document.createElement('textarea');
-      ta.value = code;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      ta.remove();
-      showToast(`방 코드(${code})가 복사되었습니다.`, 'success');
-    });
-
-    canvas.addEventListener('click', (e) => {
-      const rect = canvas.getBoundingClientRect();
-      const x = Math.round((e.clientX - rect.left - boardPadding) / cellSize);
-      const y = Math.round((e.clientY - rect.top - boardPadding) / cellSize);
-      if (inBounds(x, y)) attemptMove(x, y);
-    });
-    canvas.addEventListener('mousemove', (e) => {
-      const rect = canvas.getBoundingClientRect();
-      const x = Math.round((e.clientX - rect.left - boardPadding) / cellSize);
-      const y = Math.round((e.clientY - rect.top - boardPadding) / cellSize);
-      if (inBounds(x, y)) {
-        if (!hoverCell || hoverCell.x !== x || hoverCell.y !== y) {
-          hoverCell = { x, y };
-          drawBoard();
-        }
-      } else if (hoverCell) {
+      // 캔버스 마우스/터치
+      canvas.addEventListener('pointermove', (e) => {
+        hoverCell = getCellFromPointer(e);
+        drawBoard();
+      });
+      canvas.addEventListener('pointerleave', () => {
         hoverCell = null;
         drawBoard();
-      }
-    });
-    canvas.addEventListener('mouseleave', () => {
-      hoverCell = null;
-      drawBoard();
-    });
+      });
+      canvas.addEventListener('click', (e) => {
+        const cell = getCellFromPointer(e);
+        if (cell) attemptMove(cell.x, cell.y);
+      });
 
-    document.getElementById('btn-confirm-move').addEventListener('click', () => {
-      if (pendingMove) commitMove(pendingMove.x, pendingMove.y);
-    });
-    document.getElementById('btn-cancel-move').addEventListener('click', () => {
-      pendingMove = null;
-      renderGameUI();
-    });
-
-    document.getElementById('btn-rev-first').addEventListener('click', () => {
-      if (!currentRoomData || currentRoomData.status !== 'finished') return;
-      reviewStep = 0; renderGameUI();
-    });
-    document.getElementById('btn-rev-prev').addEventListener('click', () => {
-      if (!currentRoomData || currentRoomData.status !== 'finished') return;
-      const hist = currentRoomData.history || [];
-      const cur = reviewStep === null ? hist.length : reviewStep;
-      reviewStep = Math.max(0, cur - 1); renderGameUI();
-    });
-    document.getElementById('btn-rev-next').addEventListener('click', () => {
-      if (!currentRoomData || currentRoomData.status !== 'finished') return;
-      const hist = currentRoomData.history || [];
-      const cur = reviewStep === null ? hist.length : reviewStep;
-      reviewStep = Math.min(hist.length, cur + 1); renderGameUI();
-    });
-    document.getElementById('btn-rev-last').addEventListener('click', () => {
-      if (!currentRoomData || currentRoomData.status !== 'finished') return;
-      reviewStep = (currentRoomData.history || []).length; renderGameUI();
-    });
-
-    document.getElementById('btn-undo').addEventListener('click', async () => {
-      if (!currentRoomData || currentRoomData.status !== 'playing') return;
-      if (isLocalMode) {
-        const hist = currentRoomData.history || [];
-        if (hist.length === 0) return;
-        const steps = isAiMode && hist.length >= 2 ? 2 : 1;
-        for (let i = 0; i < steps; i++) hist.pop();
-        const b = createEmptyBoard();
-        hist.forEach(m => b[m.y][m.x] = m.color === 'black' ? 1 : 2);
-        currentRoomData.board = flattenBoard(b);
-        currentRoomData.lastMove = hist.length ? { x: hist[hist.length - 1].x, y: hist[hist.length - 1].y } : null;
-        currentRoomData.turn = hist.length % 2 === 0 ? 'black' : 'white';
-        if (!isAiMode) myRole = currentRoomData.turn;
+      // 착수 확인
+      document.getElementById('btn-cancel-move').addEventListener('click', () => {
+        pendingMove = null;
         renderGameUI();
-        return;
-      }
-      try {
-        await updateDoc(roomDocRef(currentRoomId), { undoRequestBy: myRole, updatedAt: Date.now() });
-        showToast('상대에게 무르기를 요청했습니다.', 'info');
-      } catch (err) {
-        handleFirestoreError(err);
-      }
-    });
+      });
+      document.getElementById('btn-confirm-move').addEventListener('click', () => {
+        if (pendingMove) commitMove(pendingMove.x, pendingMove.y);
+      });
 
-    document.getElementById('btn-resign').addEventListener('click', async () => {
-      if (!currentRoomData || currentRoomData.status !== 'playing') return;
-      const winner = (isLocalMode && !isAiMode ? currentRoomData.turn : myRole) === 'black' ? 'white' : 'black';
-      if (isLocalMode) {
-        currentRoomData.status = 'finished';
-        currentRoomData.winner = winner;
-        currentRoomData.winReason = '기권승';
-        if (winner === 'black') currentRoomData.blackWins++; else currentRoomData.whiteWins++;
+      // 기보 복기
+      const setReview = (fn) => {
+        if (!currentRoomData || !Array.isArray(currentRoomData.history)) return;
+        const max = currentRoomData.history.length;
+        const cur = reviewStep === null ? max : reviewStep;
+        reviewStep = Math.max(0, Math.min(max, fn(cur, max)));
         renderGameUI();
-        return;
-      }
-      try {
-        await updateDoc(roomDocRef(currentRoomId), {
+      };
+      document.getElementById('btn-rev-first').addEventListener('click', () => { reviewStep = 0; renderGameUI(); });
+      document.getElementById('btn-rev-prev').addEventListener('click', () => setReview((c) => c - 1));
+      document.getElementById('btn-rev-next').addEventListener('click', () => setReview((c) => c + 1));
+      document.getElementById('btn-rev-last').addEventListener('click', () => { reviewStep = null; renderGameUI(); });
+
+      // 무르기 / 기권 / 재대국
+      document.getElementById('btn-undo').addEventListener('click', async () => {
+        if (!currentRoomData || !Array.isArray(currentRoomData.history) || currentRoomData.history.length === 0) return;
+        if (isLocalMode || isAiMode) {
+          const steps = isAiMode ? Math.min(2, currentRoomData.history.length) : 1;
+          const nextHist = currentRoomData.history.slice(0, -steps);
+          const board = createEmptyBoard();
+          nextHist.forEach(m => { board[m.y][m.x] = m.color === 'black' ? 1 : 2; });
+          const last = nextHist[nextHist.length - 1] || null;
+          currentRoomData = {
+            ...currentRoomData,
+            history: nextHist,
+            board: flattenBoard(board),
+            lastMove: last,
+            winLine: [],
+            status: 'playing',
+            winner: null,
+            winReason: '',
+            turn: last ? (last.color === 'black' ? 'white' : 'black') : 'black',
+            turnStartedAt: Date.now()
+          };
+          renderGameUI();
+          showToast('무르기 완료');
+          return;
+        }
+        if (db && currentRoomId) {
+          await updateDoc(doc(db, 'rooms', currentRoomId), { undoRequestBy: myUid });
+          showToast('상대에게 무르기를 요청했습니다.');
+        }
+      });
+
+      document.getElementById('btn-req-accept').addEventListener('click', async () => {
+        if (!db || !currentRoomId || !currentRoomData?.history?.length) return;
+        const nextHist = currentRoomData.history.slice(0, -1);
+        const board = createEmptyBoard();
+        nextHist.forEach(m => { board[m.y][m.x] = m.color === 'black' ? 1 : 2; });
+        const last = nextHist[nextHist.length - 1] || null;
+        await updateDoc(doc(db, 'rooms', currentRoomId), {
+          history: nextHist,
+          board: flattenBoard(board),
+          lastMove: last,
+          turn: last ? (last.color === 'black' ? 'white' : 'black') : 'black',
+          undoRequestBy: null,
+          turnStartedAt: Date.now()
+        });
+      });
+
+      document.getElementById('btn-req-decline').addEventListener('click', async () => {
+        if (!db || !currentRoomId) return;
+        await updateDoc(doc(db, 'rooms', currentRoomId), { undoRequestBy: null });
+      });
+
+      document.getElementById('btn-resign').addEventListener('click', async () => {
+        if (!currentRoomData || currentRoomData.status !== 'playing') return;
+        const loser = isLocalMode || isAiMode ? currentRoomData.turn : myRole;
+        if (loser !== 'black' && loser !== 'white') return;
+        const winner = loser === 'black' ? 'white' : 'black';
+        const patch = {
           status: 'finished',
           winner,
           winReason: '기권승',
-          [winner === 'black' ? 'blackWins' : 'whiteWins']: (currentRoomData[winner === 'black' ? 'blackWins' : 'whiteWins'] || 0) + 1,
-          updatedAt: Date.now()
-        });
-      } catch (err) {
-        handleFirestoreError(err);
-      }
-    });
-
-    document.getElementById('btn-rematch').addEventListener('click', async () => {
-      if (!currentRoomData) return;
-      if (isLocalMode) {
-        reviewStep = null;
-        currentRoomData.status = 'playing';
-        currentRoomData.turn = 'black';
-        if (!isAiMode) myRole = 'black';
-        currentRoomData.board = flattenBoard(createEmptyBoard());
-        currentRoomData.history = [];
-        currentRoomData.lastMove = null;
-        currentRoomData.winLine = [];
-        currentRoomData.winner = null;
-        currentRoomData.winReason = '';
-        currentRoomData.turnStartedAt = Date.now();
-        renderGameUI();
-        if (isAiMode && aiColor === 'black') setTimeout(() => commitMove(7, 7), 450);
-        return;
-      }
-      try {
-        await updateDoc(roomDocRef(currentRoomId), { rematchRequestBy: myRole, updatedAt: Date.now() });
-        showToast('상대에게 재대국을 요청했습니다.', 'info');
-      } catch (err) {
-        handleFirestoreError(err);
-      }
-    });
-
-    document.getElementById('btn-req-accept').addEventListener('click', async () => {
-      if (isLocalMode || !currentRoomData) return;
-      const ref = roomDocRef(currentRoomId);
-      try {
-        if (currentRoomData.undoRequestBy) {
-          const hist = [...(currentRoomData.history || [])];
-          if (hist.length > 0) hist.pop();
-          const b = createEmptyBoard();
-          hist.forEach(m => b[m.y][m.x] = m.color === 'black' ? 1 : 2);
-          await updateDoc(ref, {
-            board: flattenBoard(b),
-            history: hist,
-            lastMove: hist.length ? { x: hist[hist.length - 1].x, y: hist[hist.length - 1].y } : null,
-            turn: hist.length % 2 === 0 ? 'black' : 'white',
-            undoRequestBy: null,
-            turnStartedAt: Date.now(),
-            updatedAt: Date.now()
-          });
-        } else if (currentRoomData.rematchRequestBy) {
-          await updateDoc(ref, {
-            status: 'playing',
-            turn: 'black',
-            board: flattenBoard(createEmptyBoard()),
-            history: [],
-            lastMove: null,
-            winLine: [],
-            winner: null,
-            winReason: '',
-            blackUid: currentRoomData.whiteUid,
-            blackName: currentRoomData.whiteName,
-            whiteUid: currentRoomData.blackUid,
-            whiteName: currentRoomData.blackName,
-            blackWins: currentRoomData.whiteWins || 0,
-            whiteWins: currentRoomData.blackWins || 0,
-            rematchRequestBy: null,
-            turnStartedAt: Date.now(),
-            updatedAt: Date.now()
-          });
-          myRole = myRole === 'black' ? 'white' : 'black';
+          blackWins: (currentRoomData.blackWins || 0) + (winner === 'black' ? 1 : 0),
+          whiteWins: (currentRoomData.whiteWins || 0) + (winner === 'white' ? 1 : 0)
+        };
+        if (isLocalMode || isAiMode) {
+          currentRoomData = { ...currentRoomData, ...patch };
+          renderGameUI();
+          return;
         }
-      } catch (err) {
-        handleFirestoreError(err);
-      }
-    });
+        if (db && currentRoomId) await updateDoc(doc(db, 'rooms', currentRoomId), patch);
+      });
 
-    document.getElementById('btn-req-decline').addEventListener('click', async () => {
-      if (isLocalMode || !currentRoomData) return;
-      try {
-        await updateDoc(roomDocRef(currentRoomId), { undoRequestBy: null, rematchRequestBy: null, updatedAt: Date.now() });
-      } catch (err) {
-        handleFirestoreError(err);
-      }
-    });
+      document.getElementById('btn-rematch').addEventListener('click', async () => {
+        if (!currentRoomData) return;
+        const patch = {
+          status: 'playing',
+          turn: 'black',
+          board: flattenBoard(createEmptyBoard()),
+          history: [],
+          lastMove: null,
+          winLine: [],
+          winner: null,
+          winReason: '',
+          turnStartedAt: Date.now(),
+          undoRequestBy: null
+        };
+        reviewStep = null;
+        if (isLocalMode || isAiMode) {
+          currentRoomData = { ...currentRoomData, ...patch };
+          renderGameUI();
+          if (isAiMode && aiColor === 'black') setTimeout(() => commitMove(7, 7), 400);
+          return;
+        }
+        if (db && currentRoomId) await updateDoc(doc(db, 'rooms', currentRoomId), patch);
+      });
 
-    document.getElementById('chat-form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const input = document.getElementById('chat-input');
-      const text = input.value.trim();
-      if (!text) return;
-      input.value = '';
-      if (isLocalMode) {
-        const box = document.getElementById('chat-messages');
-        if (box.textContent.includes('아직 채팅이 없습니다')) box.innerHTML = '';
-        const wrap = document.createElement('div');
-        wrap.className = 'flex flex-col items-end';
-        wrap.innerHTML = `<span class="text-[10px] text-stone-400 mb-0.5 px-1">${myNickname}</span><div class="px-3 py-1.5 rounded-2xl bg-amber-500 text-white max-w-[85%] break-words"></div>`;
-        wrap.querySelector('div').textContent = text;
-        box.appendChild(wrap);
-        box.scrollTop = box.scrollHeight;
-        return;
-      }
-      try {
-        await addDoc(collection(db, 'rooms', currentRoomId, 'messages'), {
-          uid: myUid,
-          nick: myNickname,
-          text,
-          createdAt: Date.now()
-        });
-      } catch (err) {
-        handleFirestoreError(err);
-      }
-    });
-
-    document.querySelectorAll('.btn-emoji').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const emoji = btn.dataset.emoji;
-        showReaction(emoji);
-        if (!isLocalMode && currentRoomId) {
-          try {
-            await updateDoc(roomDocRef(currentRoomId), {
-              reaction: { emoji, id: `${Date.now()}_${Math.random()}`, by: myUid }
-            });
-          } catch (err) {
-            handleFirestoreError(err);
-          }
+      // 채팅 & 이모지
+      document.getElementById('chat-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const input = document.getElementById('chat-input');
+        const text = input.value.trim();
+        if (!text) return;
+        input.value = '';
+        if (isLocalMode || isAiMode || !db || !currentRoomId) {
+          appendLocalChat(myNickname, text);
+          return;
+        }
+        try {
+          await addDoc(collection(db, 'rooms', currentRoomId, 'messages'), {
+            sender: myNickname,
+            text,
+            createdAt: Date.now()
+          });
+        } catch (err) {
+          handleFirestoreError(err, '메시지 전송 실패');
         }
       });
-    });
+
+      document.querySelectorAll('.btn-emoji').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const emoji = btn.dataset.emoji;
+          spawnFloatingReaction(emoji);
+          if (!isLocalMode && !isAiMode && db && currentRoomId) {
+            try {
+              await updateDoc(doc(db, 'rooms', currentRoomId), {
+                reaction: { emoji, id: `${Date.now()}_${Math.random()}` }
+              });
+            } catch (_) {}
+          }
+        });
+      });
+
+      window.addEventListener('resize', resizeCanvas);
+    }
+
+    // ---------------- 초기화 ----------------
+    bindEvents();
+    updateModeBadge();
+
+    if (isFirebaseConfigured) {
+      try {
+        const app = initializeApp(firebaseConfig);
+        db = getFirestore(app);
+        auth = getAuth(app);
+        onAuthStateChanged(auth, (user) => {
+          currentUser = user;
+          if (user?.uid) myUid = user.uid;
+          updateAuthUI();
+        });
+        subscribeRoomList();
+      } catch (err) {
+        document.getElementById('fallback-banner').classList.remove('hidden');
+        showToast('Firebase 초기화 실패: 설정값을 확인해 주세요.', 'error');
+      }
+    } else {
+      document.getElementById('fallback-banner').classList.remove('hidden');
+    }
   </script>
 </body>
 </html>
