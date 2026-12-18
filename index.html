@@ -295,6 +295,9 @@
     let unsubRoom = null;
     let unsubChat = null;
     let unsubRoomList = null;
+    let unsubProfile = null;
+    let isApplyingRemoteProfile = false;
+    let profileSaveTimer = null;
 
     let hoverCell = null;
     let pendingMove = null;
@@ -343,11 +346,78 @@
           rule: document.getElementById('select-rule').value,
           showCoords: document.getElementById('toggle-coords').checked,
           showNumbers: document.getElementById('toggle-numbers').checked,
-          confirmMove: document.getElementById('toggle-confirm-move').checked
+          confirmMove: document.getElementById('toggle-confirm-move').checked,
+          theme: document.documentElement.classList.contains('dark') ? 'dark' : 'light',
+          soundEnabled,
+          updatedAt: Date.now()
         };
         localStorage.setItem('gomoku_nick', myNickname);
         localStorage.setItem(getProfileKey(myUid), JSON.stringify(profile));
+
+        // Firebase 연결 시 클라우드 프로필 실시간 동기화 (디바운스)
+        if (db && !isApplyingRemoteProfile) {
+          if (profileSaveTimer) clearTimeout(profileSaveTimer);
+          profileSaveTimer = setTimeout(() => {
+            setDoc(doc(db, 'profiles', myUid), profile, { merge: true }).catch(() => {});
+          }, 250);
+        }
       } catch (_) {}
+    }
+
+    function applyProfileData(p) {
+      if (!p) return;
+      isApplyingRemoteProfile = true;
+      try {
+        if (typeof p.nickname === 'string' && p.nickname.trim()) {
+          myNickname = p.nickname.trim();
+          document.getElementById('input-nickname').value = myNickname;
+          localStorage.setItem('gomoku_nick', myNickname);
+        }
+        if (p.rule) {
+          document.getElementById('select-rule').value = p.rule;
+        }
+        if (typeof p.showCoords === 'boolean') {
+          document.getElementById('toggle-coords').checked = p.showCoords;
+        }
+        if (typeof p.showNumbers === 'boolean') {
+          document.getElementById('toggle-numbers').checked = p.showNumbers;
+        }
+        if (typeof p.confirmMove === 'boolean') {
+          document.getElementById('toggle-confirm-move').checked = p.confirmMove;
+        }
+        if (p.theme === 'dark' || p.theme === 'light') {
+          const isDark = p.theme === 'dark';
+          document.documentElement.classList.toggle('dark', isDark);
+          document.getElementById('icon-theme').textContent = isDark ? '🌙' : '☀️';
+          localStorage.setItem('gomoku_theme', p.theme);
+        }
+        if (typeof p.soundEnabled === 'boolean') {
+          soundEnabled = p.soundEnabled;
+          document.getElementById('icon-sound').textContent = soundEnabled ? '🔊' : '🔇';
+          localStorage.setItem('gomoku_sound', String(soundEnabled));
+        }
+        localStorage.setItem(getProfileKey(myUid), JSON.stringify(p));
+        if (currentRoomData) drawBoard();
+      } finally {
+        isApplyingRemoteProfile = false;
+      }
+    }
+
+    function subscribeDeviceProfile() {
+      if (unsubProfile) {
+        unsubProfile();
+        unsubProfile = null;
+      }
+      if (!db || !myUid) return;
+      const ref = doc(db, 'profiles', myUid);
+      unsubProfile = onSnapshot(ref, (snap) => {
+        if (snap.exists()) {
+          applyProfileData(snap.data());
+        } else {
+          // 클라우드에 아직 없으면 현재 기기 설정으로 생성
+          saveDeviceProfile();
+        }
+      }, () => {});
     }
 
     function updateAuthUI() {
@@ -1157,11 +1227,13 @@
         const isDark = document.documentElement.classList.toggle('dark');
         localStorage.setItem('gomoku_theme', isDark ? 'dark' : 'light');
         document.getElementById('icon-theme').textContent = isDark ? '🌙' : '☀️';
+        saveDeviceProfile();
       });
       document.getElementById('btn-toggle-sound').addEventListener('click', () => {
         soundEnabled = !soundEnabled;
         localStorage.setItem('gomoku_sound', String(soundEnabled));
         document.getElementById('icon-sound').textContent = soundEnabled ? '🔊' : '🔇';
+        saveDeviceProfile();
         showToast(soundEnabled ? '효과음이 켜졌습니다.' : '효과음이 꺼졌습니다.');
       });
 
@@ -1177,6 +1249,7 @@
         myUid = cleaned;
         localStorage.setItem('gomoku_device_id', myUid);
         loadDeviceProfile();
+        subscribeDeviceProfile();
         updateAuthUI();
         showToast(`기기 ID가 ${myUid}(으)로 적용되었습니다.`, 'success');
       };
@@ -1188,6 +1261,7 @@
         myUid = createDeviceId();
         localStorage.setItem('gomoku_device_id', myUid);
         saveDeviceProfile();
+        subscribeDeviceProfile();
         updateAuthUI();
         showToast(`새 기기 ID(${myUid})가 발급되었습니다.`, 'success');
       });
@@ -1334,6 +1408,7 @@
     bindEvents();
     updateAuthUI();
     updateModeBadge();
+    subscribeDeviceProfile();
     subscribeRoomList();
   </script>
 </body>
