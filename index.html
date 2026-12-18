@@ -106,14 +106,15 @@ service cloud.firestore {
         </span>
       </div>
       <div class="flex items-center gap-2">
-        <span id="auth-user-badge" class="hidden sm:inline-flex items-center px-2.5 py-1 rounded-xl bg-stone-100 dark:bg-stone-800 text-[11px] font-semibold text-stone-600 dark:text-stone-300">
-          비로그인
-        </span>
-        <button id="btn-google-login" type="button" class="px-2.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold transition">
-          Google 로그인
-        </button>
-        <button id="btn-google-logout" type="button" class="hidden px-2.5 py-1.5 rounded-xl bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-xs font-semibold transition">
-          로그아웃
+        <div class="hidden sm:flex items-center gap-1.5 bg-stone-100 dark:bg-stone-800 rounded-xl p-1 pl-2">
+          <span class="text-[11px] font-bold text-stone-500 dark:text-stone-400">ID</span>
+          <input id="input-device-id" type="text" maxlength="24" placeholder="기기 ID" class="w-28 bg-transparent text-xs font-mono font-semibold text-stone-800 dark:text-stone-100 focus:outline-none uppercase" />
+          <button id="btn-save-device-id" type="button" class="px-2 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-bold transition">
+            적용
+          </button>
+        </div>
+        <button id="btn-device-reset" type="button" class="px-2.5 py-1.5 rounded-xl bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-xs font-semibold transition" title="새 기기 ID 발급">
+          새 ID
         </button>
         <button id="btn-open-guide" class="px-2.5 py-1.5 rounded-xl bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-xs font-semibold transition">
           연동 안내
@@ -294,8 +295,9 @@ service cloud.firestore {
           <div id="review-bar" class="hidden w-full max-w-[600px] mt-3 p-2.5 rounded-2xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 shadow-sm flex items-center justify-between gap-2">
             <span class="text-xs font-bold text-stone-500 dark:text-stone-400 px-1">기보 복기</span>
             <div class="flex items-center gap-1.5">
-              <button id="btn-rev-first" class="px-2.5 py-1.5 rounded-lg bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-xs font-bold">⏮</button>
-              <button id="btn-rev-prev" class="px-2.5 py-1.5 rounded-lg bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-xs font-bold">◀</button>
+            <button id="btn-export-kifu" class="px-2.5 py-1.5 rounded-xl bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-xs font-bold">기보 저장</button>
+            <button id="btn-rev-first" class="px-2.5 py-1.5 rounded-lg bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-xs font-bold">⏮</button>
+            <button id="btn-rev-prev" class="px-2.5 py-1.5 rounded-lg bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-xs font-bold">◀</button>
               <span id="review-step-label" class="text-xs font-mono font-bold px-2 min-w-[64px] text-center">0 / 0</span>
               <button id="btn-rev-next" class="px-2.5 py-1.5 rounded-lg bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-xs font-bold">▶</button>
               <button id="btn-rev-last" class="px-2.5 py-1.5 rounded-lg bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-xs font-bold">⏭</button>
@@ -365,9 +367,6 @@ service cloud.firestore {
       getFirestore, collection, doc, setDoc, updateDoc, addDoc,
       onSnapshot, query, orderBy, limit, runTransaction
     } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-    import {
-      getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged
-    } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 
     // ==================== Firebase 설정 영역 ====================
     const firebaseConfig = {
@@ -394,7 +393,16 @@ service cloud.firestore {
     let isLocalMode = false;
     let isAiMode = false;
     let aiColor = 'white';
-    let myUid = 'local_' + Math.random().toString(36).slice(2, 10);
+    function createDeviceId() {
+      const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
+      const time = Date.now().toString(36).slice(-4).toUpperCase();
+      return `DEV-${time}${rand}`;
+    }
+    let myUid = localStorage.getItem('gomoku_device_id');
+    if (!myUid) {
+      myUid = createDeviceId();
+      localStorage.setItem('gomoku_device_id', myUid);
+    }
     let myNickname = localStorage.getItem('gomoku_nick') || ('플레이어_' + Math.floor(100 + Math.random() * 900));
     let currentRoomId = null;
     let currentRoomData = null;
@@ -408,6 +416,8 @@ service cloud.firestore {
     let unsubCurrentRoom = null;
     let unsubMessages = null;
     let timerInterval = null;
+    let timeoutTriggeredForTurn = null;
+    let lastTickSecond = null;
 
     const canvas = document.getElementById('gomoku-canvas');
     const ctx = canvas.getContext('2d');
@@ -969,16 +979,67 @@ service cloud.firestore {
 
     function startTurnTimer() {
       clearInterval(timerInterval);
-      timerInterval = setInterval(() => {
+      timeoutTriggeredForTurn = null;
+      lastTickSecond = null;
+      timerInterval = setInterval(async () => {
         const pill = document.getElementById('game-timer-pill');
         if (!currentRoomData || currentRoomData.status !== 'playing') {
           pill.textContent = `${TURN_SECONDS}s`;
+          pill.classList.remove('bg-rose-600', 'text-white', 'animate-pulse');
           return;
         }
-        const elapsed = Math.floor((Date.now() - (currentRoomData.turnStartedAt || Date.now())) / 1000);
+        const turnStartedAt = currentRoomData.turnStartedAt || Date.now();
+        const elapsed = Math.floor((Date.now() - turnStartedAt) / 1000);
         const remain = Math.max(0, TURN_SECONDS - elapsed);
         pill.textContent = `${remain}s`;
-      }, 500);
+
+        if (remain <= 5 && remain > 0) {
+          pill.classList.add('bg-rose-600', 'text-white', 'animate-pulse');
+          if (soundEnabled && lastTickSecond !== remain) {
+            lastTickSecond = remain;
+            playStoneSound(false);
+          }
+        } else {
+          pill.classList.remove('bg-rose-600', 'text-white', 'animate-pulse');
+        }
+
+        const turnKey = `${currentRoomData.history?.length || 0}_${turnStartedAt}`;
+        if (remain === 0 && timeoutTriggeredForTurn !== turnKey) {
+          timeoutTriggeredForTurn = turnKey;
+          const loser = currentRoomData.turn;
+          const winner = loser === 'black' ? 'white' : 'black';
+          const canApplyTimeout = isLocalMode || isAiMode || myRole === loser;
+          if (!canApplyTimeout) return;
+
+          const patch = {
+            status: 'finished',
+            winner,
+            winReason: '시간패',
+            blackWins: (currentRoomData.blackWins || 0) + (winner === 'black' ? 1 : 0),
+            whiteWins: (currentRoomData.whiteWins || 0) + (winner === 'white' ? 1 : 0),
+            updatedAt: Date.now()
+          };
+          showToast(`${loser === 'black' ? '흑돌' : '백돌'} 시간 초과! ${winner === 'black' ? '흑돌' : '백돌'} 시간승`, 'info');
+          if (isLocalMode || isAiMode) {
+            currentRoomData = { ...currentRoomData, ...patch };
+            renderGameUI();
+          } else if (db && currentRoomId) {
+            try {
+              await runTransaction(db, async (tx) => {
+                const ref = doc(db, 'rooms', currentRoomId);
+                const snap = await tx.get(ref);
+                if (!snap.exists()) return;
+                const d = snap.data();
+                if (d.status === 'playing' && (d.turnStartedAt || 0) === turnStartedAt) {
+                  tx.update(ref, patch);
+                }
+              });
+            } catch (err) {
+              handleFirestoreError(err, '시간패 반영 실패');
+            }
+          }
+        }
+      }, 250);
     }
 
     // ---------------- 착수 처리 ----------------
@@ -1326,18 +1387,8 @@ service cloud.firestore {
     }
 
     function updateAuthUI() {
-      const badge = document.getElementById('auth-user-badge');
-      const btnLogin = document.getElementById('btn-google-login');
-      const btnLogout = document.getElementById('btn-google-logout');
-      if (currentUser) {
-        badge.textContent = currentUser.displayName || currentUser.email || '로그인됨';
-        btnLogin.classList.add('hidden');
-        btnLogout.classList.remove('hidden');
-      } else {
-        badge.textContent = '비로그인';
-        btnLogin.classList.remove('hidden');
-        btnLogout.classList.add('hidden');
-      }
+      const input = document.getElementById('input-device-id');
+      if (input) input.value = myUid;
     }
 
     // ---------------- 이벤트 바인딩 ----------------
@@ -1361,36 +1412,30 @@ service cloud.firestore {
         showToast(soundEnabled ? '효과음이 켜졌습니다.' : '효과음이 꺼졌습니다.');
       });
 
-      // 가이드 모달 & 규칙 복사
-      const guideModal = document.getElementById('modal-guide');
-      document.getElementById('btn-open-guide').addEventListener('click', () => guideModal.classList.remove('hidden'));
-      document.getElementById('btn-close-guide').addEventListener('click', () => guideModal.classList.add('hidden'));
-      document.getElementById('btn-close-guide-2').addEventListener('click', () => guideModal.classList.add('hidden'));
-      document.getElementById('btn-copy-rules').addEventListener('click', async () => {
-        const text = document.getElementById('firestore-rules-code').textContent;
-        try {
-          await navigator.clipboard.writeText(text);
-          showToast('보안 규칙이 복사되었습니다.', 'success');
-        } catch (_) {
-          showToast('복사에 실패했습니다. 직접 선택해 복사해 주세요.', 'error');
+      // 기기 ID 직접 입력 / 적용 / 재발급
+      const applyDeviceId = () => {
+        const input = document.getElementById('input-device-id');
+        if (!input) return;
+        const cleaned = input.value.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24);
+        if (!cleaned) {
+          showToast('유효한 기기 ID를 입력하세요.', 'error');
+          input.value = myUid;
+          return;
         }
+        myUid = cleaned;
+        localStorage.setItem('gomoku_device_id', myUid);
+        updateAuthUI();
+        showToast(`기기 ID가 ${myUid}(으)로 적용되었습니다.`, 'success');
+      };
+      document.getElementById('btn-save-device-id').addEventListener('click', applyDeviceId);
+      document.getElementById('input-device-id').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') applyDeviceId();
       });
-
-      // Google 로그인 / 로그아웃
-      document.getElementById('btn-google-login').addEventListener('click', async () => {
-        if (!auth) return showToast('Firebase 설정 후 로그인할 수 있습니다.', 'info');
-        try {
-          const provider = new GoogleAuthProvider();
-          await signInWithPopup(auth, provider);
-          showToast('Google 로그인 완료!', 'success');
-        } catch (err) {
-          showToast(err?.message || '로그인에 실패했습니다.', 'error');
-        }
-      });
-      document.getElementById('btn-google-logout').addEventListener('click', async () => {
-        if (!auth) return;
-        await signOut(auth);
-        showToast('로그아웃되었습니다.');
+      document.getElementById('btn-device-reset').addEventListener('click', () => {
+        myUid = createDeviceId();
+        localStorage.setItem('gomoku_device_id', myUid);
+        updateAuthUI();
+        showToast(`새 기기 ID(${myUid})가 발급되었습니다.`, 'success');
       });
 
       // 로비 버튼들
@@ -1443,6 +1488,26 @@ service cloud.firestore {
         reviewStep = Math.max(0, Math.min(max, fn(cur, max)));
         renderGameUI();
       };
+      document.getElementById('btn-export-kifu').addEventListener('click', () => {
+        if (!currentRoomData || !Array.isArray(currentRoomData.history)) return;
+        const lines = currentRoomData.history.map((m, i) => `${i + 1}. ${m.color === 'black' ? 'B' : 'W'} ${COORD_COLS[m.x]}${BOARD_SIZE - m.y}`);
+        const content = [
+          `[게임: 실시간 오목]`,
+          `[규칙: ${currentRoomData.rule === 'renju' ? '렌주룰' : '자유룰'}]`,
+          `[흑: ${currentRoomData.blackName || '흑돌'} / 백: ${currentRoomData.whiteName || '백돌'}]`,
+          `[결과: ${currentRoomData.winner || '진행중'} (${currentRoomData.winReason || '-'})]`,
+          '',
+          ...lines
+        ].join('\n');
+        const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `gomoku_${currentRoomId || 'local'}_${Date.now()}.txt`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('기보(.txt) 파일을 저장했습니다.', 'success');
+      });
       document.getElementById('btn-rev-first').addEventListener('click', () => { reviewStep = 0; renderGameUI(); });
       document.getElementById('btn-rev-prev').addEventListener('click', () => setReview((c) => c - 1));
       document.getElementById('btn-rev-next').addEventListener('click', () => setReview((c) => c + 1));
@@ -1585,18 +1650,13 @@ service cloud.firestore {
 
     // ---------------- 초기화 ----------------
     bindEvents();
+    updateAuthUI();
     updateModeBadge();
 
     if (isFirebaseConfigured) {
       try {
         const app = initializeApp(firebaseConfig);
         db = getFirestore(app);
-        auth = getAuth(app);
-        onAuthStateChanged(auth, (user) => {
-          currentUser = user;
-          if (user?.uid) myUid = user.uid;
-          updateAuthUI();
-        });
         subscribeRoomList();
       } catch (err) {
         document.getElementById('fallback-banner').classList.remove('hidden');
