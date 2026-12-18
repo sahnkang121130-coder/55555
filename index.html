@@ -861,6 +861,13 @@
     }
 
     // ---------------- 착수 로직 ----------------
+    function getMyOnlineColor(room) {
+      if (!room) return null;
+      if (room.blackUid === myUid) return 'black';
+      if (room.whiteUid === myUid) return 'white';
+      return null;
+    }
+
     function attemptMove(r, c) {
       if (!currentRoomData || currentRoomData.status !== 'playing') return;
       if (reviewStep !== null) {
@@ -871,6 +878,19 @@
       if (board[r][c] !== 0) return;
 
       if (isAiMode && currentRoomData.turn === aiColor) return;
+
+      // 온라인 1대1 대국: 본인 차례에만 착수 가능
+      if (!isLocalMode && !isAiMode) {
+        const myColor = getMyOnlineColor(currentRoomData);
+        if (!myColor) {
+          showToast('관전자는 착수할 수 없습니다.', 'error');
+          return;
+        }
+        if (currentRoomData.turn !== myColor) {
+          showToast('상대방 차례입니다.', 'error');
+          return;
+        }
+      }
 
       if (currentRoomData.turn === 'black' && currentRoomData.rule === 'renju') {
         const reason = getForbiddenReason(board, r, c);
@@ -895,6 +915,12 @@
       pendingMove = null;
       document.getElementById('confirm-bar').classList.add('hidden');
       if (!currentRoomData || currentRoomData.status !== 'playing') return;
+
+      // 온라인 1대1 대국 이중 검증
+      if (!isLocalMode && !isAiMode) {
+        const myColor = getMyOnlineColor(currentRoomData);
+        if (!myColor || currentRoomData.turn !== myColor) return;
+      }
 
       const board = unflattenBoard(currentRoomData.board);
       if (board[r][c] !== 0) return;
