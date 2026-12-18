@@ -1233,12 +1233,23 @@
 
       // 닉네임 & 규칙 저장
       const nickInput = document.getElementById('input-nickname');
-      const saveNick = () => {
-        myNickname = nickInput.value.trim() || '플레이어';
+      nickInput.addEventListener('input', () => {
+        const val = nickInput.value.trim();
+        if (val) {
+          myNickname = val;
+          saveDeviceProfile();
+        }
+      });
+      nickInput.addEventListener('change', () => {
+        const val = nickInput.value.trim();
+        if (!val) {
+          myNickname = '플레이어';
+          nickInput.value = myNickname;
+        } else {
+          myNickname = val;
+        }
         saveDeviceProfile();
-      };
-      nickInput.addEventListener('input', saveNick);
-      nickInput.addEventListener('change', saveNick);
+      });
       document.getElementById('select-rule').addEventListener('change', saveDeviceProfile);
 
       // 기록 초기화
