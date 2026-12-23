@@ -28,6 +28,50 @@
       50% { opacity: 0.45; }
     }
     .timer-warn { animation: pulse-fast 0.6s infinite; }
+
+    /* 동전 던지기 3D 회전 모션 */
+    .coin-stage { perspective: 900px; }
+    .coin-3d {
+      width: 96px;
+      height: 96px;
+      position: relative;
+      transform-style: preserve-3d;
+    }
+    .coin-face {
+      position: absolute;
+      inset: 0;
+      border-radius: 9999px;
+      backface-visibility: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 2.25rem;
+      font-weight: 800;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.35), inset 0 0 0 4px rgba(245, 158, 11, 0.85);
+    }
+    .coin-front {
+      background: radial-gradient(circle at 30% 30%, #44403c, #0c0a09);
+      color: #fef3c7;
+    }
+    .coin-back {
+      background: radial-gradient(circle at 30% 30%, #ffffff, #d6d3d1);
+      color: #1c1917;
+      transform: rotateY(180deg);
+    }
+    @keyframes coin-flip-to-black {
+      0% { transform: translateY(0) rotateY(0deg) scale(1); }
+      35% { transform: translateY(-48px) rotateY(540deg) scale(1.12); }
+      75% { transform: translateY(-14px) rotateY(900deg) scale(1.04); }
+      100% { transform: translateY(0) rotateY(1080deg) scale(1); }
+    }
+    @keyframes coin-flip-to-white {
+      0% { transform: translateY(0) rotateY(0deg) scale(1); }
+      35% { transform: translateY(-48px) rotateY(540deg) scale(1.12); }
+      75% { transform: translateY(-14px) rotateY(990deg) scale(1.04); }
+      100% { transform: translateY(0) rotateY(1260deg) scale(1); }
+    }
+    .animate-coin-black { animation: coin-flip-to-black 1.25s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+    .animate-coin-white { animation: coin-flip-to-white 1.25s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
   </style>
 </head>
 <body class="bg-stone-100 dark:bg-stone-950 text-stone-900 dark:text-stone-100 font-sans min-h-screen flex flex-col">
@@ -109,7 +153,8 @@
             <div>
               <label class="block text-xs font-semibold text-stone-500 mb-1">AI 대전 내 돌</label>
               <select id="select-ai-color" class="w-full px-2.5 py-2 rounded-xl bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-sm">
-                <option value="black" selected>⚫ 흑 (선수)</option>
+                <option value="random" selected>🪙 동전 던지기 (랜덤)</option>
+                <option value="black">⚫ 흑 (선수)</option>
                 <option value="white">⚪ 백 (후수)</option>
               </select>
             </div>
@@ -168,7 +213,7 @@
           <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
             <div>
               <h2 class="text-base font-bold">실시간 대국방</h2>
-              <p class="text-xs text-stone-500">대기중인 방은 5분 동안 상대가 없으면 자동 삭제됩니다.</p>
+              <p class="text-xs text-stone-500">온라인 입장 시 🪙 동전 던지기로 흑/백이 정해지며, 대기방은 5분 후 자동 삭제됩니다.</p>
             </div>
             <div class="flex items-center gap-1.5">
               <input id="input-room-code" type="text" maxlength="10" placeholder="방 코드"
@@ -292,6 +337,20 @@
     </section>
   </main>
 
+  <!-- 동전 던지기 모션 오버레이 -->
+  <div id="coin-overlay" class="fixed inset-0 z-50 hidden bg-black/55 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-3xl p-6 sm:p-7 shadow-2xl flex flex-col items-center gap-4 min-w-[260px] max-w-xs text-center">
+      <div class="text-sm font-extrabold text-amber-600 dark:text-amber-400">🪙 동전 던지기</div>
+      <div class="coin-stage py-4">
+        <div id="coin-3d" class="coin-3d">
+          <div class="coin-face coin-front">흑</div>
+          <div class="coin-face coin-back">백</div>
+        </div>
+      </div>
+      <div id="coin-result-text" class="text-sm font-bold min-h-[20px]">동전을 던지는 중...</div>
+    </div>
+  </div>
+
   <!-- 토스트 알림 -->
   <div id="toast-box" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 hidden px-4 py-2 rounded-full text-xs font-bold shadow-lg text-white"></div>
 
@@ -360,7 +419,35 @@
         (type === 'error' ? 'bg-rose-600' : type === 'success' ? 'bg-emerald-600' : 'bg-stone-800');
       box.classList.remove('hidden');
       clearTimeout(box._t);
-      box._t = setTimeout(() => box.classList.add('hidden'), 2400);
+      box._t = setTimeout(() => box.classList.add('hidden'), 2600);
+    }
+
+    // 동전 던지기 3D 회전 모션 표시
+    let coinTimer = null;
+    function playCoinAnimation(resultColor, labelText, onDone) {
+      const overlay = document.getElementById('coin-overlay');
+      const coin = document.getElementById('coin-3d');
+      const resultEl = document.getElementById('coin-result-text');
+      clearTimeout(coinTimer);
+
+      overlay.classList.remove('hidden');
+      resultEl.textContent = '동전을 던지는 중...';
+      coin.classList.remove('animate-coin-black', 'animate-coin-white');
+      void coin.offsetWidth; // 리플로우로 애니메이션 재시작
+
+      coin.classList.add(resultColor === 'black' ? 'animate-coin-black' : 'animate-coin-white');
+      playBeep(660, 0.06, 'triangle');
+      setTimeout(() => playBeep(880, 0.05, 'triangle'), 280);
+      setTimeout(() => playBeep(740, 0.05, 'triangle'), 560);
+
+      coinTimer = setTimeout(() => {
+        resultEl.textContent = labelText;
+        playBeep(resultColor === 'black' ? 520 : 620, 0.12, 'sine');
+        coinTimer = setTimeout(() => {
+          overlay.classList.add('hidden');
+          if (typeof onDone === 'function') onDone();
+        }, 950);
+      }, 1250);
     }
 
     let audioCtx = null;
@@ -408,7 +495,7 @@
       }
       if (p.rule) document.getElementById('select-rule').value = p.rule;
       if (p.aiLevel) document.getElementById('select-ai-level').value = p.aiLevel;
-      if (p.aiMyColor === 'black' || p.aiMyColor === 'white') {
+      if (p.aiMyColor === 'black' || p.aiMyColor === 'white' || p.aiMyColor === 'random') {
         document.getElementById('select-ai-color').value = p.aiMyColor;
       }
       if (typeof p.showCoords === 'boolean') document.getElementById('toggle-coords').checked = p.showCoords;
@@ -494,6 +581,10 @@
       return r >= 0 && r < BOARD_SIZE && c >= 0 && c < BOARD_SIZE;
     }
 
+    function flipCoin() {
+      return Math.random() < 0.5 ? 'heads' : 'tails';
+    }
+
     // 승리 판정 (렌주룰 흑은 정확히 5목만 승리)
     function checkWin(board, r, c, val, rule = 'free') {
       for (const [dr, dc] of DIRS) {
@@ -533,7 +624,6 @@
     }
 
     function getLinePattern(board, r, c, dr, dc, val) {
-      // r,c 기준으로 양쪽 4칸씩 총 9칸 문자열 생성 (흑=1, 백/벽=2, 빈칸=0)
       let s = '';
       for (let k = -4; k <= 4; k++) {
         const nr = r + dr * k, nc = c + dc * k;
@@ -549,8 +639,6 @@
     }
 
     function isFourInDir(board, r, c, dr, dc) {
-      // 한 수 두어서 정확히 5목을 만들 수 있는 빈칸이 해당 방향에 1개 이상 있는지 확인
-      // 단, 5목 자체가 이미 완성되어 있다면 false
       if (countLineLen(board, r, c, dr, dc, 1) >= 5) return false;
       for (let k = -4; k <= 4; k++) {
         if (k === 0) continue;
@@ -565,7 +653,6 @@
     }
 
     function isOpenFourInDir(board, r, c, dr, dc) {
-      // 해당 방향에서 정확히 5목을 만들 수 있는 빈칸이 서로 다른 2곳 이상 있으면 열린 4
       if (countLineLen(board, r, c, dr, dc, 1) >= 5) return false;
       let fiveSpots = 0;
       for (let k = -4; k <= 4; k++) {
@@ -580,10 +667,8 @@
     }
 
     function isOpenThreeInDir(board, r, c, dr, dc) {
-      // 한 수 더 두었을 때 해당 방향이 '열린 4'가 되며 그 수가 금수가 아닌지 확인
       if (countLineLen(board, r, c, dr, dc, 1) >= 4) return false;
       const pat = getLinePattern(board, r, c, dr, dc, 1);
-      // 빠르게 후보 필터링 (최소 3개의 흑돌이 근처에 있어야 함)
       if ((pat.match(/1/g) || []).length < 3) return false;
 
       for (let k = -3; k <= 3; k++) {
@@ -594,7 +679,6 @@
         const becomesOpenFour = isOpenFourInDir(board, nr, nc, dr, dc);
         board[nr][nc] = 0;
         if (becomesOpenFour) {
-          // 그 지점에 두었을 때 다른 금수가 없는지(재귀 깊이 제한 없이 안전 체크)
           if (!getForbiddenReason(board, nr, nc, true)) return true;
         }
       }
@@ -605,7 +689,6 @@
       if (board[r][c] !== 0) return null;
       board[r][c] = 1;
 
-      // 1) 정확한 5목이 하나라도 있으면 승리수(금수 아님)
       for (const [dr, dc] of DIRS) {
         if (countLineLen(board, r, c, dr, dc, 1) === 5) {
           board[r][c] = 0;
@@ -613,7 +696,6 @@
         }
       }
 
-      // 2) 장목(6목 이상)
       for (const [dr, dc] of DIRS) {
         if (countLineLen(board, r, c, dr, dc, 1) >= 6) {
           board[r][c] = 0;
@@ -621,7 +703,6 @@
         }
       }
 
-      // 3) 4-4 (쌍사)
       let fourCount = 0;
       for (const [dr, dc] of DIRS) {
         if (isFourInDir(board, r, c, dr, dc)) fourCount++;
@@ -631,7 +712,6 @@
         return '4-4';
       }
 
-      // 4) 3-3 (쌍삼)
       if (!skipThreeCheck) {
         let threeCount = 0;
         for (const [dr, dc] of DIRS) {
@@ -709,7 +789,6 @@
         board[h.r][h.c] = h.color === 'black' ? 1 : 2;
       }
 
-      // 렌주룰 흑 차례일 때 금수 자리 X 표시
       if (reviewStep === null && currentRoomData.status === 'playing' &&
           currentRoomData.rule === 'renju' && currentRoomData.turn === 'black') {
         ctx.strokeStyle = 'rgba(220, 38, 38, 0.78)';
@@ -1045,13 +1124,16 @@
       }
     }
 
+    // 로컬 2인 대전: 동전 던지기 없이 P1(흑) / P2(백) 고정 시작
     function startLocalGame() {
       leaveRoomListeners();
       isLocalMode = true; isAiMode = false; currentRoomId = null; reviewStep = null;
       currentRoomData = {
         status: 'playing', rule: document.getElementById('select-rule').value,
         board: flattenBoard(createEmptyBoard()), history: [], winLine: [],
-        turn: 'black', blackName: '흑 (P1)', whiteName: '백 (P2)',
+        turn: 'black',
+        blackName: 'P1 (흑)',
+        whiteName: 'P2 (백)',
         blackWins: 0, whiteWins: 0, undoRequest: null, turnStartedAt: Date.now()
       };
       renderGameUI();
@@ -1060,18 +1142,34 @@
     function startAiGame() {
       leaveRoomListeners();
       isLocalMode = false; isAiMode = true; currentRoomId = null; reviewStep = null;
-      myAiColor = document.getElementById('select-ai-color').value === 'white' ? 'white' : 'black';
-      aiColor = myAiColor === 'black' ? 'white' : 'black';
-      currentRoomData = {
-        status: 'playing', rule: document.getElementById('select-rule').value,
-        board: flattenBoard(createEmptyBoard()), history: [], winLine: [],
-        turn: 'black',
-        blackName: myAiColor === 'black' ? getNickname() : 'AI',
-        whiteName: myAiColor === 'white' ? getNickname() : 'AI',
-        blackWins: 0, whiteWins: 0, undoRequest: null, turnStartedAt: Date.now()
+      const sel = document.getElementById('select-ai-color').value;
+
+      const launchAiBoard = () => {
+        aiColor = myAiColor === 'black' ? 'white' : 'black';
+        currentRoomData = {
+          status: 'playing', rule: document.getElementById('select-rule').value,
+          board: flattenBoard(createEmptyBoard()), history: [], winLine: [],
+          turn: 'black',
+          blackName: myAiColor === 'black' ? getNickname() : 'AI',
+          whiteName: myAiColor === 'white' ? getNickname() : 'AI',
+          blackWins: 0, whiteWins: 0, undoRequest: null, turnStartedAt: Date.now()
+        };
+        renderGameUI();
+        if (aiColor === 'black') setTimeout(() => runAiMove(), 280);
       };
-      renderGameUI();
-      if (aiColor === 'black') setTimeout(() => runAiMove(), 280);
+
+      if (sel === 'random') {
+        const isBlack = flipCoin() === 'heads';
+        myAiColor = isBlack ? 'black' : 'white';
+        playCoinAnimation(
+          myAiColor,
+          `당신은 ${isBlack ? '⚫ 흑 (선수)' : '⚪ 백 (후수)'}입니다!`,
+          launchAiBoard
+        );
+      } else {
+        myAiColor = sel === 'white' ? 'white' : 'black';
+        launchAiBoard();
+      }
     }
 
     async function createRoom() {
@@ -1097,18 +1195,44 @@
       if (!snap.exists()) { showToast('존재하지 않는 방입니다.', 'error'); return; }
       const data = snap.data();
       if (data.status === 'waiting' && data.blackUid !== myUid && !data.whiteUid) {
-        await updateDoc(ref, {
-          status: 'playing', whiteUid: myUid, whiteName: getNickname(),
-          turnStartedAt: Date.now(), updatedAt: Date.now()
-        });
+        const hostIsBlack = flipCoin() === 'heads';
+        const myNick = getNickname();
+        const hostUid = data.blackUid;
+        const hostName = data.blackName || '방장';
+        const now = Date.now();
+        const updatePayload = hostIsBlack
+          ? {
+              status: 'playing',
+              blackUid: hostUid, blackName: hostName,
+              whiteUid: myUid, whiteName: myNick,
+              coinResult: `${hostName}님이 ⚫ 흑(선수)입니다!`,
+              coinTs: now,
+              turnStartedAt: now, updatedAt: now
+            }
+          : {
+              status: 'playing',
+              blackUid: myUid, blackName: myNick,
+              whiteUid: hostUid, whiteName: hostName,
+              coinResult: `${myNick}님이 ⚫ 흑(선수)입니다!`,
+              coinTs: now,
+              turnStartedAt: now, updatedAt: now
+            };
+        await updateDoc(ref, updatePayload);
       }
       leaveRoomListeners();
       isLocalMode = false; isAiMode = false; currentRoomId = id; reviewStep = null;
 
+      let lastCoinTs = null;
       unsubRoom = onSnapshot(ref, (s) => {
         if (!s.exists()) { showToast('방이 삭제되었습니다.', 'info'); backToLobby(); return; }
         currentRoomData = s.data();
         renderGameUI();
+        if (currentRoomData.coinTs && currentRoomData.coinTs !== lastCoinTs) {
+          lastCoinTs = currentRoomData.coinTs;
+          const myColor = getMyOnlineColor(currentRoomData) || 'black';
+          const msg = currentRoomData.coinResult || '흑/백이 결정되었습니다!';
+          playCoinAnimation(myColor, msg);
+        }
       });
 
       const chatList = document.getElementById('chat-list');
@@ -1327,28 +1451,74 @@
         showToast('기권 처리되었습니다.', 'info');
       });
 
+      // 재대국 (로컬 2인은 동전 던지기 없이 바로 시작, 온라인/AI는 동전 던지기 모션)
       document.getElementById('btn-rematch').addEventListener('click', () => {
         if (!currentRoomData) return;
         reviewStep = null;
         const emptyBoard = flattenBoard(createEmptyBoard());
         const now = Date.now();
-        currentRoomData.board = emptyBoard;
-        currentRoomData.history = [];
-        currentRoomData.lastMove = null;
-        currentRoomData.winLine = [];
-        currentRoomData.winner = null;
-        currentRoomData.winReason = '';
-        currentRoomData.turn = 'black';
-        currentRoomData.status = 'playing';
-        currentRoomData.undoRequest = null;
-        currentRoomData.turnStartedAt = now;
-        renderGameUI();
 
-        if (!isLocalMode && !isAiMode && db && currentRoomId) {
+        if (isLocalMode) {
+          currentRoomData.board = emptyBoard;
+          currentRoomData.history = [];
+          currentRoomData.lastMove = null;
+          currentRoomData.winLine = [];
+          currentRoomData.winner = null;
+          currentRoomData.winReason = '';
+          currentRoomData.turn = 'black';
+          currentRoomData.status = 'playing';
+          currentRoomData.undoRequest = null;
+          currentRoomData.turnStartedAt = now;
+          renderGameUI();
+          return;
+        }
+
+        const swap = flipCoin() === 'tails';
+
+        if (isAiMode) {
+          if (swap) {
+            myAiColor = myAiColor === 'black' ? 'white' : 'black';
+            aiColor = myAiColor === 'black' ? 'white' : 'black';
+          }
+          playCoinAnimation(
+            myAiColor,
+            `당신은 ${myAiColor === 'black' ? '⚫ 흑 (선수)' : '⚪ 백 (후수)'}입니다!`,
+            () => {
+              currentRoomData.blackName = myAiColor === 'black' ? getNickname() : 'AI';
+              currentRoomData.whiteName = myAiColor === 'white' ? getNickname() : 'AI';
+              currentRoomData.board = emptyBoard;
+              currentRoomData.history = [];
+              currentRoomData.lastMove = null;
+              currentRoomData.winLine = [];
+              currentRoomData.winner = null;
+              currentRoomData.winReason = '';
+              currentRoomData.turn = 'black';
+              currentRoomData.status = 'playing';
+              currentRoomData.undoRequest = null;
+              currentRoomData.turnStartedAt = Date.now();
+              renderGameUI();
+              if (aiColor === 'black') setTimeout(() => runAiMove(), 280);
+            }
+          );
+          return;
+        }
+
+        if (db && currentRoomId) {
+          const nextBlackUid = swap ? currentRoomData.whiteUid : currentRoomData.blackUid;
+          const nextWhiteUid = swap ? currentRoomData.blackUid : currentRoomData.whiteUid;
+          const nextBlackName = swap ? currentRoomData.whiteName : currentRoomData.blackName;
+          const nextWhiteName = swap ? currentRoomData.blackName : currentRoomData.whiteName;
+          const nextBlackWins = swap ? (currentRoomData.whiteWins || 0) : (currentRoomData.blackWins || 0);
+          const nextWhiteWins = swap ? (currentRoomData.blackWins || 0) : (currentRoomData.whiteWins || 0);
+          const coinResult = `${nextBlackName || '흑'}님이 ⚫ 흑(선수)입니다!`;
+
           updateDoc(doc(db, 'rooms', currentRoomId), {
             board: emptyBoard, history: [], lastMove: null, winLine: [],
             winner: null, winReason: '', turn: 'black', status: 'playing',
-            undoRequest: null, turnStartedAt: now, updatedAt: now
+            blackUid: nextBlackUid, whiteUid: nextWhiteUid,
+            blackName: nextBlackName, whiteName: nextWhiteName,
+            blackWins: nextBlackWins, whiteWins: nextWhiteWins,
+            coinResult, coinTs: now, undoRequest: null, turnStartedAt: now, updatedAt: now
           }).catch(() => {});
         }
       });
