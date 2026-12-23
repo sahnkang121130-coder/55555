@@ -433,7 +433,7 @@
       overlay.classList.remove('hidden');
       resultEl.textContent = '동전을 던지는 중...';
       coin.classList.remove('animate-coin-black', 'animate-coin-white');
-      void coin.offsetWidth; // 리플로우로 애니메이션 재시작
+      void coin.offsetWidth;
 
       coin.classList.add(resultColor === 'black' ? 'animate-coin-black' : 'animate-coin-white');
       playBeep(660, 0.06, 'triangle');
@@ -744,6 +744,17 @@
       return { size, pad, cell };
     }
 
+    function getCellFromEvent(e) {
+      const rect = canvas.getBoundingClientRect();
+      const { pad, cell } = getMetrics();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      const c = Math.round((x - pad) / cell);
+      const r = Math.round((y - pad) / cell);
+      if (!inBounds(r, c)) return null;
+      return { r, c };
+    }
+
     function drawBoard() {
       const { size, pad, cell } = getMetrics();
       ctx.clearRect(0, 0, size, size);
@@ -858,40 +869,27 @@
       }
     }
 
-    function getCellFromEvent(e) {
-      const rect = canvas.getBoundingClientRect();
-      const { pad, cell } = getMetrics();
-      const cx = (e.clientX ?? e.touches?.[0]?.clientX) - rect.left;
-      const cy = (e.clientY ?? e.touches?.[0]?.clientY) - rect.top;
-      const c = Math.round((cx - pad) / cell);
-      const r = Math.round((cy - pad) / cell);
-      if (!inBounds(r, c)) return null;
-      return { r, c };
-    }
-
     function renderUndoBanner() {
       const banner = document.getElementById('undo-request-banner');
-      const req = currentRoomData?.undoRequest;
-      if (isLocalMode || isAiMode || !req || currentRoomData?.status !== 'playing') {
-        banner.classList.add('hidden');
-        return;
-      }
-      const myColor = getMyOnlineColor(currentRoomData);
-      if (!myColor) { banner.classList.add('hidden'); return; }
-
-      banner.classList.remove('hidden');
       const textEl = document.getElementById('undo-request-text');
       const btnAccept = document.getElementById('btn-undo-accept');
       const btnReject = document.getElementById('btn-undo-reject');
       const btnCancel = document.getElementById('btn-undo-cancel');
 
+      const req = currentRoomData?.undoRequest;
+      if (!req || isLocalMode || isAiMode || currentRoomData?.status !== 'playing') {
+        banner.classList.add('hidden');
+        return;
+      }
+
+      banner.classList.remove('hidden');
       if (req.fromUid === myUid) {
-        textEl.textContent = '상대방의 무르기 허락을 기다리는 중...';
+        textEl.textContent = '상대방에게 무르기를 요청했습니다. 수락을 기다리는 중...';
         btnAccept.classList.add('hidden');
         btnReject.classList.add('hidden');
         btnCancel.classList.remove('hidden');
       } else {
-        textEl.textContent = `${req.fromName || '상대방'}님이 무르기를 요청했습니다. 허락하시겠습니까?`;
+        textEl.textContent = `${req.fromName || '상대방'}님이 무르기를 요청했습니다.`;
         btnAccept.classList.remove('hidden');
         btnReject.classList.remove('hidden');
         btnCancel.classList.add('hidden');
@@ -1071,9 +1069,10 @@
     function runAiMove() {
       if (!currentRoomData || currentRoomData.status !== 'playing') return;
       const board = unflattenBoard(currentRoomData.board);
-      let best = { r: 7, c: 7, score: -1 };
       const aiVal = aiColor === 'black' ? 1 : 2;
       const humanVal = aiVal === 1 ? 2 : 1;
+      let best = { r: 7, c: 7, score: -1 };
+
       for (let r = 0; r < BOARD_SIZE; r++) {
         for (let c = 0; c < BOARD_SIZE; c++) {
           if (board[r][c] !== 0) continue;
