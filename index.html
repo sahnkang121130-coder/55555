@@ -208,6 +208,18 @@
         </div>
       </div>
 
+      <!-- 무르기 요청 배너 (온라인 1:1) -->
+      <div id="undo-request-banner" class="hidden bg-amber-50 dark:bg-amber-900/30 border border-amber-300 dark:border-amber-700 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
+        <div id="undo-request-text" class="text-xs font-bold text-amber-900 dark:text-amber-200">
+          상대방이 무르기를 요청했습니다.
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button id="btn-undo-accept" class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700">수락</button>
+          <button id="btn-undo-reject" class="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold hover:bg-rose-700">거절</button>
+          <button id="btn-undo-cancel" class="hidden px-3 py-1.5 rounded-lg bg-stone-600 text-white text-xs font-bold hover:bg-stone-700">요청 취소</button>
+        </div>
+      </div>
+
       <div class="grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-4 items-start">
         <!-- 바둑판 영역 -->
         <div class="flex flex-col items-center gap-3">
@@ -315,6 +327,7 @@
     const BOARD_SIZE = 15;
     const TURN_SECONDS = 30;
     const WAITING_ROOM_TTL_MS = 5 * 60 * 1000;
+    const DIRS = [[1, 0], [0, 1], [1, 1], [1, -1]];
 
     let myUid = '';
     let soundEnabled = localStorage.getItem('gomoku_sound') !== 'false';
@@ -477,39 +490,161 @@
       if (room.whiteUid === myUid) return 'white';
       return null;
     }
+    function inBounds(r, c) {
+      return r >= 0 && r < BOARD_SIZE && c >= 0 && c < BOARD_SIZE;
+    }
 
-    function checkWin(board, r, c, val) {
-      const dirs = [[1,0],[0,1],[1,1],[1,-1]];
-      for (const [dr, dc] of dirs) {
+    // 승리 판정 (렌주룰 흑은 정확히 5목만 승리)
+    function checkWin(board, r, c, val, rule = 'free') {
+      for (const [dr, dc] of DIRS) {
         const line = [{ r, c }];
         for (const s of [1, -1]) {
           let nr = r + dr * s, nc = c + dc * s;
-          while (nr >= 0 && nr < BOARD_SIZE && nc >= 0 && nc < BOARD_SIZE && board[nr][nc] === val) {
+          while (inBounds(nr, nc) && board[nr][nc] === val) {
             line.push({ r: nr, c: nc });
             nr += dr * s; nc += dc * s;
           }
         }
-        if (line.length >= 5) return line;
+        if (rule === 'renju' && val === 1) {
+          if (line.length === 5) return line;
+        } else {
+          if (line.length >= 5) return line;
+        }
       }
       return null;
     }
 
-    function isForbiddenRenju(board, r, c) {
-      board[r][c] = 1;
-      const dirs = [[1,0],[0,1],[1,1],[1,-1]];
-      let overline = false;
-      for (const [dr, dc] of dirs) {
-        let count = 1;
-        for (const s of [1, -1]) {
-          let nr = r + dr * s, nc = c + dc * s;
-          while (nr >= 0 && nr < BOARD_SIZE && nc >= 0 && nc < BOARD_SIZE && board[nr][nc] === 1) {
-            count++; nr += dr * s; nc += dc * s;
-          }
+    // ---------- 정식 렌주룰(흑) 금수 판정 (장목 / 4-4 / 3-3) ----------
+    function countLineLen(board, r, c, dr, dc, val) {
+      let count = 1;
+      for (const s of [1, -1]) {
+        let nr = r + dr * s, nc = c + dc * s;
+        while (inBounds(nr, nc) && board[nr][nc] === val) {
+          count++;
+          nr += dr * s;
+          nc += dc * s;
         }
-        if (count >= 6) overline = true;
       }
+      return count;
+    }
+
+    function isExactFiveAt(board, r, c, dr, dc, val) {
+      return countLineLen(board, r, c, dr, dc, val) === 5;
+    }
+
+    function getLinePattern(board, r, c, dr, dc, val) {
+      // r,c 기준으로 양쪽 4칸씩 총 9칸 문자열 생성 (흑=1, 백/벽=2, 빈칸=0)
+      let s = '';
+      for (let k = -4; k <= 4; k++) {
+        const nr = r + dr * k, nc = c + dc * k;
+        if (!inBounds(nr, nc)) s += '2';
+        else {
+          const v = board[nr][nc];
+          if (v === val) s += '1';
+          else if (v === 0) s += '0';
+          else s += '2';
+        }
+      }
+      return s;
+    }
+
+    function isFourInDir(board, r, c, dr, dc) {
+      // 한 수 두어서 정확히 5목을 만들 수 있는 빈칸이 해당 방향에 1개 이상 있는지 확인
+      // 단, 5목 자체가 이미 완성되어 있다면 false
+      if (countLineLen(board, r, c, dr, dc, 1) >= 5) return false;
+      for (let k = -4; k <= 4; k++) {
+        if (k === 0) continue;
+        const nr = r + dr * k, nc = c + dc * k;
+        if (!inBounds(nr, nc) || board[nr][nc] !== 0) continue;
+        board[nr][nc] = 1;
+        const makesFive = isExactFiveAt(board, nr, nc, dr, dc, 1);
+        board[nr][nc] = 0;
+        if (makesFive) return true;
+      }
+      return false;
+    }
+
+    function isOpenFourInDir(board, r, c, dr, dc) {
+      // 해당 방향에서 정확히 5목을 만들 수 있는 빈칸이 서로 다른 2곳 이상 있으면 열린 4
+      if (countLineLen(board, r, c, dr, dc, 1) >= 5) return false;
+      let fiveSpots = 0;
+      for (let k = -4; k <= 4; k++) {
+        if (k === 0) continue;
+        const nr = r + dr * k, nc = c + dc * k;
+        if (!inBounds(nr, nc) || board[nr][nc] !== 0) continue;
+        board[nr][nc] = 1;
+        if (isExactFiveAt(board, nr, nc, dr, dc, 1)) fiveSpots++;
+        board[nr][nc] = 0;
+      }
+      return fiveSpots >= 2;
+    }
+
+    function isOpenThreeInDir(board, r, c, dr, dc) {
+      // 한 수 더 두었을 때 해당 방향이 '열린 4'가 되며 그 수가 금수가 아닌지 확인
+      if (countLineLen(board, r, c, dr, dc, 1) >= 4) return false;
+      const pat = getLinePattern(board, r, c, dr, dc, 1);
+      // 빠르게 후보 필터링 (최소 3개의 흑돌이 근처에 있어야 함)
+      if ((pat.match(/1/g) || []).length < 3) return false;
+
+      for (let k = -3; k <= 3; k++) {
+        if (k === 0) continue;
+        const nr = r + dr * k, nc = c + dc * k;
+        if (!inBounds(nr, nc) || board[nr][nc] !== 0) continue;
+        board[nr][nc] = 1;
+        const becomesOpenFour = isOpenFourInDir(board, nr, nc, dr, dc);
+        board[nr][nc] = 0;
+        if (becomesOpenFour) {
+          // 그 지점에 두었을 때 다른 금수가 없는지(재귀 깊이 제한 없이 안전 체크)
+          if (!getForbiddenReason(board, nr, nc, true)) return true;
+        }
+      }
+      return false;
+    }
+
+    function getForbiddenReason(board, r, c, skipThreeCheck = false) {
+      if (board[r][c] !== 0) return null;
+      board[r][c] = 1;
+
+      // 1) 정확한 5목이 하나라도 있으면 승리수(금수 아님)
+      for (const [dr, dc] of DIRS) {
+        if (countLineLen(board, r, c, dr, dc, 1) === 5) {
+          board[r][c] = 0;
+          return null;
+        }
+      }
+
+      // 2) 장목(6목 이상)
+      for (const [dr, dc] of DIRS) {
+        if (countLineLen(board, r, c, dr, dc, 1) >= 6) {
+          board[r][c] = 0;
+          return '장목';
+        }
+      }
+
+      // 3) 4-4 (쌍사)
+      let fourCount = 0;
+      for (const [dr, dc] of DIRS) {
+        if (isFourInDir(board, r, c, dr, dc)) fourCount++;
+      }
+      if (fourCount >= 2) {
+        board[r][c] = 0;
+        return '4-4';
+      }
+
+      // 4) 3-3 (쌍삼)
+      if (!skipThreeCheck) {
+        let threeCount = 0;
+        for (const [dr, dc] of DIRS) {
+          if (isOpenThreeInDir(board, r, c, dr, dc)) threeCount++;
+        }
+        if (threeCount >= 2) {
+          board[r][c] = 0;
+          return '3-3';
+        }
+      }
+
       board[r][c] = 0;
-      return overline;
+      return null;
     }
 
     function resizeCanvas() {
@@ -574,6 +709,27 @@
         board[h.r][h.c] = h.color === 'black' ? 1 : 2;
       }
 
+      // 렌주룰 흑 차례일 때 금수 자리 X 표시
+      if (reviewStep === null && currentRoomData.status === 'playing' &&
+          currentRoomData.rule === 'renju' && currentRoomData.turn === 'black') {
+        ctx.strokeStyle = 'rgba(220, 38, 38, 0.78)';
+        ctx.lineWidth = Math.max(1.5, cell * 0.07);
+        const s = cell * 0.18;
+        for (let r = 0; r < BOARD_SIZE; r++) {
+          for (let c = 0; c < BOARD_SIZE; c++) {
+            if (board[r][c] !== 0) continue;
+            if (getForbiddenReason(board, r, c)) {
+              const x = pad + c * cell;
+              const y = pad + r * cell;
+              ctx.beginPath();
+              ctx.moveTo(x - s, y - s); ctx.lineTo(x + s, y + s);
+              ctx.moveTo(x + s, y - s); ctx.lineTo(x - s, y + s);
+              ctx.stroke();
+            }
+          }
+        }
+      }
+
       const showNumbers = document.getElementById('toggle-numbers').checked;
       for (let i = 0; i < showLimit; i++) {
         const h = history[i];
@@ -630,8 +786,37 @@
       const cy = (e.clientY ?? e.touches?.[0]?.clientY) - rect.top;
       const c = Math.round((cx - pad) / cell);
       const r = Math.round((cy - pad) / cell);
-      if (r < 0 || r >= BOARD_SIZE || c < 0 || c >= BOARD_SIZE) return null;
+      if (!inBounds(r, c)) return null;
       return { r, c };
+    }
+
+    function renderUndoBanner() {
+      const banner = document.getElementById('undo-request-banner');
+      const req = currentRoomData?.undoRequest;
+      if (isLocalMode || isAiMode || !req || currentRoomData?.status !== 'playing') {
+        banner.classList.add('hidden');
+        return;
+      }
+      const myColor = getMyOnlineColor(currentRoomData);
+      if (!myColor) { banner.classList.add('hidden'); return; }
+
+      banner.classList.remove('hidden');
+      const textEl = document.getElementById('undo-request-text');
+      const btnAccept = document.getElementById('btn-undo-accept');
+      const btnReject = document.getElementById('btn-undo-reject');
+      const btnCancel = document.getElementById('btn-undo-cancel');
+
+      if (req.fromUid === myUid) {
+        textEl.textContent = '상대방의 무르기 허락을 기다리는 중...';
+        btnAccept.classList.add('hidden');
+        btnReject.classList.add('hidden');
+        btnCancel.classList.remove('hidden');
+      } else {
+        textEl.textContent = `${req.fromName || '상대방'}님이 무르기를 요청했습니다. 허락하시겠습니까?`;
+        btnAccept.classList.remove('hidden');
+        btnReject.classList.remove('hidden');
+        btnCancel.classList.add('hidden');
+      }
     }
 
     function renderGameUI() {
@@ -660,6 +845,7 @@
       document.getElementById('review-bar').classList.toggle('hidden', total === 0);
       document.getElementById('rev-label').textContent = `${reviewStep === null ? total : reviewStep} / ${total}`;
 
+      renderUndoBanner();
       resizeCanvas();
       startTurnTimer();
     }
@@ -701,6 +887,7 @@
       currentRoomData.winReason = reason;
       currentRoomData.blackWins = nextBlackWins;
       currentRoomData.whiteWins = nextWhiteWins;
+      currentRoomData.undoRequest = null;
 
       if (!isLocalMode) {
         const myColor = isAiMode ? myAiColor : getMyOnlineColor(currentRoomData);
@@ -717,7 +904,7 @@
         updateDoc(doc(db, 'rooms', currentRoomId), {
           status: 'finished', winner, winReason: reason,
           blackWins: nextBlackWins, whiteWins: nextWhiteWins,
-          winLine: currentRoomData.winLine || [], updatedAt: Date.now()
+          winLine: currentRoomData.winLine || [], undoRequest: null, updatedAt: Date.now()
         }).catch(() => {});
       }
       renderGameUI();
@@ -734,9 +921,13 @@
 
       const board = unflattenBoard(currentRoomData.board);
       if (board[r][c] !== 0) return;
-      if (currentRoomData.rule === 'renju' && currentRoomData.turn === 'black' && isForbiddenRenju(board, r, c)) {
-        showToast('금수 자리입니다!', 'error');
-        return;
+
+      if (currentRoomData.rule === 'renju' && currentRoomData.turn === 'black') {
+        const reason = getForbiddenReason(board, r, c);
+        if (reason) {
+          showToast(`금수 자리입니다! (${reason})`, 'error');
+          return;
+        }
       }
 
       if (document.getElementById('toggle-confirm-move').checked) {
@@ -765,7 +956,7 @@
       board[r][c] = val;
 
       const nextHistory = [...(currentRoomData.history || []), { r, c, color }];
-      const winLine = checkWin(board, r, c, val);
+      const winLine = checkWin(board, r, c, val, currentRoomData.rule);
       const nextTurn = color === 'black' ? 'white' : 'black';
       const now = Date.now();
 
@@ -775,6 +966,7 @@
       currentRoomData.winLine = winLine || [];
       currentRoomData.turn = nextTurn;
       currentRoomData.turnStartedAt = now;
+      currentRoomData.undoRequest = null;
       playBeep(color === 'black' ? 320 : 420, 0.05);
 
       if (winLine) {
@@ -788,7 +980,7 @@
         await updateDoc(doc(db, 'rooms', currentRoomId), {
           board: currentRoomData.board, history: currentRoomData.history,
           lastMove: currentRoomData.lastMove, turn: currentRoomData.turn,
-          turnStartedAt: now, updatedAt: now
+          undoRequest: null, turnStartedAt: now, updatedAt: now
         }).catch(() => {});
       }
 
@@ -806,14 +998,16 @@
       for (let r = 0; r < BOARD_SIZE; r++) {
         for (let c = 0; c < BOARD_SIZE; c++) {
           if (board[r][c] !== 0) continue;
+          if (currentRoomData.rule === 'renju' && aiColor === 'black' && getForbiddenReason(board, r, c)) {
+            continue;
+          }
           let score = 0;
-          const dirs = [[1,0],[0,1],[1,1],[1,-1]];
-          for (const [dr, dc] of dirs) {
+          for (const [dr, dc] of DIRS) {
             for (const target of [aiVal, humanVal]) {
               let cnt = 0;
               for (const s of [1, -1]) {
                 let nr = r + dr * s, nc = c + dc * s;
-                while (nr >= 0 && nr < BOARD_SIZE && nc >= 0 && nc < BOARD_SIZE && board[nr][nc] === target) {
+                while (inBounds(nr, nc) && board[nr][nc] === target) {
                   cnt++; nr += dr * s; nc += dc * s;
                 }
               }
@@ -827,6 +1021,30 @@
       commitMove(best.r, best.c);
     }
 
+    function executeUndo(stepBack = 1) {
+      if (!currentRoomData || currentRoomData.status !== 'playing' || !currentRoomData.history.length) return;
+      const board = unflattenBoard(currentRoomData.board);
+      for (let i = 0; i < stepBack; i++) {
+        const last = currentRoomData.history.pop();
+        if (last) board[last.r][last.c] = 0;
+      }
+      currentRoomData.board = flattenBoard(board);
+      currentRoomData.lastMove = currentRoomData.history.length ? currentRoomData.history[currentRoomData.history.length - 1] : null;
+      if (!isAiMode) currentRoomData.turn = currentRoomData.turn === 'black' ? 'white' : 'black';
+      else currentRoomData.turn = myAiColor;
+      currentRoomData.turnStartedAt = Date.now();
+      currentRoomData.undoRequest = null;
+      renderGameUI();
+
+      if (!isLocalMode && !isAiMode && db && currentRoomId) {
+        updateDoc(doc(db, 'rooms', currentRoomId), {
+          board: currentRoomData.board, history: currentRoomData.history,
+          lastMove: currentRoomData.lastMove, turn: currentRoomData.turn,
+          undoRequest: null, turnStartedAt: currentRoomData.turnStartedAt, updatedAt: Date.now()
+        }).catch(() => {});
+      }
+    }
+
     function startLocalGame() {
       leaveRoomListeners();
       isLocalMode = true; isAiMode = false; currentRoomId = null; reviewStep = null;
@@ -834,7 +1052,7 @@
         status: 'playing', rule: document.getElementById('select-rule').value,
         board: flattenBoard(createEmptyBoard()), history: [], winLine: [],
         turn: 'black', blackName: '흑 (P1)', whiteName: '백 (P2)',
-        blackWins: 0, whiteWins: 0, turnStartedAt: Date.now()
+        blackWins: 0, whiteWins: 0, undoRequest: null, turnStartedAt: Date.now()
       };
       renderGameUI();
     }
@@ -850,7 +1068,7 @@
         turn: 'black',
         blackName: myAiColor === 'black' ? getNickname() : 'AI',
         whiteName: myAiColor === 'white' ? getNickname() : 'AI',
-        blackWins: 0, whiteWins: 0, turnStartedAt: Date.now()
+        blackWins: 0, whiteWins: 0, undoRequest: null, turnStartedAt: Date.now()
       };
       renderGameUI();
       if (aiColor === 'black') setTimeout(() => runAiMove(), 280);
@@ -865,7 +1083,7 @@
         board: flattenBoard(createEmptyBoard()), history: [], winLine: [],
         turn: 'black', blackUid: myUid, blackName: getNickname(),
         whiteUid: null, whiteName: null, blackWins: 0, whiteWins: 0,
-        createdAt: now, updatedAt: now, turnStartedAt: now
+        undoRequest: null, createdAt: now, updatedAt: now, turnStartedAt: now
       };
       await setDoc(doc(db, 'rooms', code), data);
       joinRoom(code);
@@ -1048,28 +1266,53 @@
         drawBoard();
       });
 
-      document.getElementById('btn-undo').addEventListener('click', () => {
+      // 무르기 버튼 (온라인 1:1은 상대방 허락 요청)
+      document.getElementById('btn-undo').addEventListener('click', async () => {
         if (!currentRoomData || currentRoomData.status !== 'playing' || !currentRoomData.history.length) return;
-        const stepBack = isAiMode && currentRoomData.history.length >= 2 ? 2 : 1;
-        const board = unflattenBoard(currentRoomData.board);
-        for (let i = 0; i < stepBack; i++) {
-          const last = currentRoomData.history.pop();
-          if (last) board[last.r][last.c] = 0;
+        if (isLocalMode || isAiMode) {
+          const stepBack = isAiMode && currentRoomData.history.length >= 2 ? 2 : 1;
+          executeUndo(stepBack);
+          return;
         }
-        currentRoomData.board = flattenBoard(board);
-        currentRoomData.lastMove = currentRoomData.history.length ? currentRoomData.history[currentRoomData.history.length - 1] : null;
-        if (!isAiMode) currentRoomData.turn = currentRoomData.turn === 'black' ? 'white' : 'black';
-        else currentRoomData.turn = myAiColor;
-        currentRoomData.turnStartedAt = Date.now();
-        renderGameUI();
+        const myColor = getMyOnlineColor(currentRoomData);
+        if (!myColor) { showToast('관전자는 무르기를 요청할 수 없습니다.', 'error'); return; }
+        if (currentRoomData.undoRequest) {
+          showToast('이미 무르기 요청이 진행 중입니다.', 'info');
+          return;
+        }
+        const req = { fromUid: myUid, fromName: getNickname(), createdAt: Date.now() };
+        currentRoomData.undoRequest = req;
+        renderUndoBanner();
+        if (db && currentRoomId) {
+          await updateDoc(doc(db, 'rooms', currentRoomId), { undoRequest: req, updatedAt: Date.now() }).catch(() => {});
+        }
+        showToast('상대방에게 무르기를 요청했습니다.', 'info');
+      });
 
-        if (!isLocalMode && !isAiMode && db && currentRoomId) {
-          updateDoc(doc(db, 'rooms', currentRoomId), {
-            board: currentRoomData.board, history: currentRoomData.history,
-            lastMove: currentRoomData.lastMove, turn: currentRoomData.turn,
-            turnStartedAt: currentRoomData.turnStartedAt, updatedAt: Date.now()
-          }).catch(() => {});
+      document.getElementById('btn-undo-accept').addEventListener('click', () => {
+        if (!currentRoomData?.undoRequest) return;
+        executeUndo(1);
+        showToast('무르기 요청을 수락했습니다.', 'success');
+      });
+
+      document.getElementById('btn-undo-reject').addEventListener('click', async () => {
+        if (!currentRoomData) return;
+        currentRoomData.undoRequest = null;
+        renderUndoBanner();
+        if (db && currentRoomId) {
+          await updateDoc(doc(db, 'rooms', currentRoomId), { undoRequest: null, updatedAt: Date.now() }).catch(() => {});
         }
+        showToast('무르기 요청을 거절했습니다.', 'info');
+      });
+
+      document.getElementById('btn-undo-cancel').addEventListener('click', async () => {
+        if (!currentRoomData) return;
+        currentRoomData.undoRequest = null;
+        renderUndoBanner();
+        if (db && currentRoomId) {
+          await updateDoc(doc(db, 'rooms', currentRoomId), { undoRequest: null, updatedAt: Date.now() }).catch(() => {});
+        }
+        showToast('무르기 요청을 취소했습니다.', 'info');
       });
 
       document.getElementById('btn-resign').addEventListener('click', () => {
@@ -1097,6 +1340,7 @@
         currentRoomData.winReason = '';
         currentRoomData.turn = 'black';
         currentRoomData.status = 'playing';
+        currentRoomData.undoRequest = null;
         currentRoomData.turnStartedAt = now;
         renderGameUI();
 
@@ -1104,7 +1348,7 @@
           updateDoc(doc(db, 'rooms', currentRoomId), {
             board: emptyBoard, history: [], lastMove: null, winLine: [],
             winner: null, winReason: '', turn: 'black', status: 'playing',
-            turnStartedAt: now, updatedAt: now
+            undoRequest: null, turnStartedAt: now, updatedAt: now
           }).catch(() => {});
         }
       });
