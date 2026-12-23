@@ -1228,10 +1228,13 @@
         currentRoomData = s.data();
         renderGameUI();
         if (currentRoomData.coinTs && currentRoomData.coinTs !== lastCoinTs) {
+          const isRecentCoin = (Date.now() - currentRoomData.coinTs) < 10000;
           lastCoinTs = currentRoomData.coinTs;
-          const myColor = getMyOnlineColor(currentRoomData) || 'black';
-          const msg = currentRoomData.coinResult || '흑/백이 결정되었습니다!';
-          playCoinAnimation(myColor, msg);
+          if (currentRoomData.status === 'playing' && isRecentCoin) {
+            const myColor = getMyOnlineColor(currentRoomData) || 'black';
+            const msg = currentRoomData.coinResult || '흑/백이 결정되었습니다!';
+            playCoinAnimation(myColor, msg);
+          }
         }
       });
 
