@@ -608,7 +608,7 @@
         const nc = c + dc * i;
         if (!inBounds(nr, nc) || board[nr][nc] !== 0) continue;
         board[nr][nc] = 1;
-        const exact5 = countLine(board, nr, nc, dr, dc, 1) === 5;
+        const exact5 = countLine(board, nr, nc, dr, dc, 1) === 5 && !hasOverline(board, nr, nc, 1);
         board[nr][nc] = 0;
         if (exact5) return true;
       }
@@ -623,23 +623,31 @@
         const nc = c + dc * i;
         if (!inBounds(nr, nc) || board[nr][nc] !== 0) continue;
         board[nr][nc] = 1;
-        const exact5 = countLine(board, nr, nc, dr, dc, 1) === 5;
+        const exact5 = countLine(board, nr, nc, dr, dc, 1) === 5 && !hasOverline(board, nr, nc, 1);
         board[nr][nc] = 0;
         if (exact5) winSpots++;
       }
       return winSpots >= 2;
     }
 
-    // 열린 3 여부 (한 수 두어 활사를 만들 수 있고 그 수가 금수가 아닌 경우)
+    // 열린 3 여부 (한 수 두어 활사를 만들 수 있고 양 끝이 막히지 않은 경우)
     function isOpenThreeInDir(board, r, c, dr, dc) {
       const p = linePattern(board, r, c, dr, dc, 1);
-      // 빠르게 후보 필터링
+      // 양 끝이 상대 돌/벽(2)으로 닫힌 패턴 제외
       if (!/(01110|010110|011010)/.test(p)) return false;
       for (let i = -4; i <= 4; i++) {
         if (i === 0) continue;
         const nr = r + dr * i;
         const nc = c + dc * i;
         if (!inBounds(nr, nc) || board[nr][nc] !== 0) continue;
+        // 막힌 자리(상대 돌이 인접한 4)가 아닌지 확인
+        const prevR = nr - dr, prevC = nc - dc;
+        const nextR = nr + dr, nextC = nc + dc;
+        const blockedEnd =
+          (!inBounds(prevR, prevC) || board[prevR][prevC] === 2) &&
+          (!inBounds(nextR, nextC) || board[nextR][nextC] === 2);
+        if (blockedEnd) continue;
+
         board[nr][nc] = 1;
         const ok = !hasOverline(board, nr, nc, 1) && isOpenFourInDir(board, nr, nc, dr, dc);
         board[nr][nc] = 0;
