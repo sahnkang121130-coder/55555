@@ -407,6 +407,7 @@
     let unsubRoomsList = null;
     let unsubProfile = null;
     let turnTimerHandle = null;
+    let waitingTimerHandle = null;
     let lastCoinTs = null;
     let lastRecordedGameKey = null;
 
@@ -758,9 +759,14 @@
 
         snap.forEach((d) => {
           const r = d.data();
-          // 5분 이상 상대 없는 대기방 자동 삭제
+          // 5분 이상 상대 없는 대기방 자동 종료
           if (r.status === 'waiting' && r.createdAt && now - r.createdAt > WAITING_TTL_MS) {
-            deleteDoc(doc(db, 'rooms', d.id)).catch(() => {});
+            updateDoc(doc(db, 'rooms', d.id), {
+              status: 'finished',
+              winner: 'draw',
+              winReason: '대기 시간 초과',
+              updatedAt: now
+            }).catch(() => {});
             return;
           }
           count++;
@@ -920,6 +926,7 @@
     function leaveRoomListeners() {
       if (unsubRoom) { unsubRoom(); unsubRoom = null; }
       clearInterval(turnTimerHandle);
+      clearInterval(waitingTimerHandle);
     }
 
     function showGameView() {
@@ -1184,6 +1191,44 @@
       renderUndoBanner();
       drawBoard();
       startTurnTimer();
+      startWaitingTimer();
+    }
+
+    function startWaitingTimer() {
+      clearInterval(waitingTimerHandle);
+      if (isLocalMode || isAiMode || !currentRoomData || currentRoomData.status !== 'waiting') return;
+      const pill = document.getElementById('game-status-pill');
+      const tick = () => {
+        if (!currentRoomData || currentRoomData.status !== 'waiting') {
+          clearInterval(waitingTimerHandle);
+          return;
+        }
+        const elapsed = Date.now() - (currentRoomData.createdAt || Date.now());
+        const leftMs = WAITING_TTL_MS - elapsed;
+        if (leftMs <= 0) {
+          clearInterval(waitingTimerHandle);
+          currentRoomData.status = 'finished';
+          currentRoomData.winner = 'draw';
+          currentRoomData.winReason = '대기 시간 초과';
+          if (db && currentRoomId) {
+            updateDoc(doc(db, 'rooms', currentRoomId), {
+              status: 'finished',
+              winner: 'draw',
+              winReason: '대기 시간 초과',
+              updatedAt: Date.now()
+            }).catch(() => {});
+          }
+          showToast('대기 5분이 지나 방이 종료되었습니다.', 'info');
+          renderGameUI();
+          return;
+        }
+        const totalSec = Math.ceil(leftMs / 1000);
+        const min = Math.floor(totalSec / 60);
+        const sec = String(totalSec % 60).padStart(2, '0');
+        pill.textContent = `상대방 대기 중 (${min}:${sec})`;
+      };
+      tick();
+      waitingTimerHandle = setInterval(tick, 1000);
     }
 
     function renderUndoBanner() {
